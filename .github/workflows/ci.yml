@@ -30,7 +30,7 @@ jobs:
       - name: Run examples
         shell: bash
         run: |
-          for example in examples/0*.php examples/10_next_token_embedding.php examples/test_gpu.php; do
+          for example in examples/0*.php examples/10_next_token_embedding.php examples/12_reinforcement_gridworld.php examples/test_gpu.php; do
             # The stock example is exercised offline by PHPUnit in CSV mode.
             if [[ "$example" == examples/09_stock_price_forecast.php ]]; then continue; fi
             log=$(mktemp)

@@ -165,3 +165,27 @@ php examples/11_fashion_mnist.php --train-limit=5000 --test-limit=1000 --epochs=
 A primeira execução baixa cerca de 31 MB e guarda os quatro arquivos em `examples/data/fashion-mnist/`. As seguintes reaproveitam os arquivos verificados. Use `--data-dir=/caminho/para/fashion-mnist` para apontar para os arquivos oficiais já baixados. É necessário ter a extensão PHP `zlib`.
 
 Por padrão, o exemplo treina com as primeiras 1.200 imagens da divisão oficial de treino por cinco épocas e avalia nas primeiras 400 da divisão oficial de teste. A saída mostra a perda por época, o tempo de treino, a acurácia total, os acertos por classe e algumas previsões. Aumentar `--train-limit` e `--hidden` aumenta o custo do treino. As imagens de treino ficam em memória.
+
+### Painel local dos exemplos
+
+Na raiz do repositório, inicie o servidor de desenvolvimento:
+
+```bash
+php -S 127.0.0.1:8080 -t examples examples/painel.php
+```
+
+Abra [o painel](http://127.0.0.1:8080/painel.html) e escolha um dos 12 exemplos. O painel chama os scripts PHP do projeto e mostra os gráficos, as tabelas e a saída do terminal. Os controles permitem escolher o modo e o ticker da previsão de ações ou fornecer um CSV local, mudar o contexto dos embeddings e ajustar a quantidade de imagens e épocas do Fashion MNIST. O exemplo de imagens mostra miniaturas do conjunto de teste e reutiliza o cache do script de terminal.
+
+Use o servidor local para executar os exemplos pelo navegador. Em uma aba aberta diretamente como arquivo, o HTML mostra o comando de inicialização. Os scripts também podem ser rodados individualmente pelo terminal.
+
+
+### Aprendizado por reforço em um labirinto
+
+O [exemplo 12](examples/12_reinforcement_gridworld.php) usa uma rede densa para estimar o valor de quatro ações. O agente DQN explora um mapa fixo de 10 × 10, guarda transições e atualiza suas estimativas com uma rede-alvo. O treino usa 400 episódios por padrão, alternando a entrada com outros pontos de partida para que a rede aprenda caminhos de diferentes comprimentos. Cada tentativa termina ao alcançar a saída ou ao atingir 80 passos. Chegar à saída rende recompensa positiva, enquanto passos e colisões rendem penalidades. Na avaliação, o agente treinado escolhe a ação de maior valor e é comparado com uma política aleatória a partir dos mesmos pontos de partida.
+
+```bash
+php examples/12_reinforcement_gridworld.php
+php examples/12_reinforcement_gridworld.php --episodes=600 --seed=7
+```
+
+No painel, o exemplo mostra as curvas de recompensa e passos, a comparação das duas políticas e a reprodução do percurso a partir da entrada. A avaliação usa o mesmo mapa do treinamento.

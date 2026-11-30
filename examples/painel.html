@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>Laboratório Neural · Neural Network PHP</title>
+  <link rel="stylesheet" href="painel.css">
+  <script src="painel.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="mark" aria-hidden="true">∿</div><div><strong>Laboratório Neural</strong><span>Neural Network PHP</span></div></div>
+      <nav id="examples" aria-label="Exemplos"></nav>
+    </aside>
+
+    <main>
+      <div class="pagebar"><span>Laboratório <span class="divider">/</span> <strong id="breadcrumb">XOR</strong></span><span id="connection" class="pill">Execução local</span></div>
+      <div id="local-message" class="alert" hidden>Inicie o servidor no diretório do projeto com <code>php -S 127.0.0.1:8080 -t examples examples/painel.php</code> e abra <a href="http://127.0.0.1:8080/painel.html">127.0.0.1:8080/painel.html</a>.</div>
+
+      <section class="hero" aria-labelledby="example-title">
+        <div class="hero-top"><span id="category" class="tag">Classificação</span><span id="filename" class="filename"></span></div>
+        <div class="hero-content">
+          <div><h1 id="example-title"></h1><p id="description"></p></div>
+          <div class="actions">
+            <button id="cancel" type="button" class="outline" hidden>Cancelar</button>
+            <button id="run" type="submit" form="settings" class="primary"><span aria-hidden="true">▶</span> Executar exemplo</button>
+          </div>
+        </div>
+        <form id="settings" autocomplete="off"></form>
+      </section>
+
+      <div class="run-bar">
+        <span><i id="status-dot" class="status-dot"></i><strong id="status" role="status">Pronto para executar</strong></span>
+        <span id="time" class="mono">—</span>
+      </div>
+
+      <div class="layout">
+        <section class="panel result-panel" aria-labelledby="result-title">
+          <header><div><h2 id="result-title">Resultados</h2><p id="chart-description"></p></div></header>
+          <div id="metrics" class="metrics" hidden></div>
+          <div id="empty" class="empty">
+            <div class="empty-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <strong>Os resultados aparecem aqui</strong>
+            <span>Execute o exemplo para visualizar a saída da rede.</span>
+          </div>
+          <div id="results" class="results" hidden></div>
+        </section>
+        <aside class="panel log-panel" aria-labelledby="log-title">
+          <header><div><h2 id="log-title">Console</h2><p>Saída do script PHP</p></div><button id="copy" class="outline compact" type="button" disabled>Copiar</button></header>
+          <pre id="log" tabindex="0" aria-label="Saída da execução">Aguardando execução…</pre>
+        </aside>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -114,7 +114,7 @@ function readFashionSplit(string $directory, string $split, int $limit): Generat
     }
 }
 
-function reportTestResults(NeuralNetwork $model, string $directory, int $testLimit): void {
+function reportTestResults(NeuralNetwork $model, string $directory, int $testLimit, bool $preview = false): void {
     $correctByClass = $totalByClass = array_fill(0, count(FASHION_CLASSES), 0);
     $examples = [];
     $inputs = $targets = [];
@@ -134,6 +134,16 @@ function reportTestResults(NeuralNetwork $model, string $directory, int $testLim
             }
             if (count($examples) < 8) {
                 $examples[] = [$expected, $predicted, $probabilities[$predicted]];
+                if ($preview) {
+                    $pixels = array_map(fn($value) => (int) round($value * 255), array_merge(...$inputs[$row]));
+                    echo '@image ' . json_encode([
+                        'size' => IMAGE_SIDE,
+                        'pixels' => base64_encode(pack('C*', ...$pixels)),
+                        'expected' => FASHION_CLASSES[$expected],
+                        'predicted' => FASHION_CLASSES[$predicted],
+                        'correct' => $expected === $predicted,
+                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . PHP_EOL;
+                }
             }
         }
         $inputs = $targets = [];
@@ -154,7 +164,7 @@ function reportTestResults(NeuralNetwork $model, string $directory, int $testLim
 }
 
 function runFashionMnist(): void {
-    $options = getopt('', ['data-dir:', 'train-limit:', 'test-limit:', 'epochs:', 'hidden:', 'help'], $argumentIndex);
+    $options = getopt('', ['data-dir:', 'train-limit:', 'test-limit:', 'epochs:', 'hidden:', 'preview', 'help'], $argumentIndex);
     if (isset($options['help'])) {
         echo "Uso: php examples/11_fashion_mnist.php [--data-dir=DIR] [--train-limit=1200]\n"
             . "      [--test-limit=400] [--epochs=5] [--hidden=24]\n";
@@ -198,7 +208,7 @@ function runFashionMnist(): void {
     $model->train($inputs, $targets, $epochs, verbose: true);
     printf("Tempo de treino: %.2f s\n", (hrtime(true) - $started) / 1e9);
 
-    reportTestResults($model, $directory, $testLimit);
+    reportTestResults($model, $directory, $testLimit, isset($options['preview']));
 }
 
 try {
