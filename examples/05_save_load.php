@@ -33,18 +33,23 @@ $nn->configure([
 
 $nn->train($inputs, $targets, 3000, 0, true);
 
-// Save model
-$modelPath = __DIR__ . '/xor_model.dat';
-$nn->save($modelPath);
-
-echo "Model saved to $modelPath\n";
-
-// Load model
-$loaded = NeuralNetwork::load($modelPath);
-
-echo "Loaded model predictions:\n";
-foreach ($inputs as $input) {
-    $out = $loaded->predict($input);
-    echo "Input: [" . implode(', ', $input) . "] => Predicted: " . round($out[0]) . " (raw: " . $out[0] . ")\n";
+$modelPath = tempnam(sys_get_temp_dir(), 'nn-xor-');
+if ($modelPath === false) {
+    throw new RuntimeException('Could not create a temporary checkpoint.');
 }
-?>
+try {
+    $nn->save($modelPath);
+    echo "JSON model saved to $modelPath\n";
+
+    $loaded = NeuralNetwork::load($modelPath);
+    if ($nn->predict($inputs) !== $loaded->predict($inputs)) {
+        throw new RuntimeException('Predictions changed after reloading the checkpoint.');
+    }
+    echo "Loaded model predictions:\n";
+    foreach ($inputs as $input) {
+        $out = $loaded->predict($input);
+        echo "Input: [" . implode(', ', $input) . "] => Predicted: " . round($out[0]) . " (raw: " . $out[0] . ")\n";
+    }
+} finally {
+    unlink($modelPath);
+}

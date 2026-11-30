@@ -10,6 +10,10 @@ class RMSProp implements OptimizerInterface {
     private array $cache = [];
 
     public function __construct(float $learningRate = 0.001, float $beta = 0.9, float $epsilon = 1e-8) {
+        if (!is_finite($learningRate) || $learningRate <= 0
+            || !is_finite($beta) || $beta < 0 || $beta >= 1 || !is_finite($epsilon) || $epsilon <= 0) {
+            throw new \InvalidArgumentException('Invalid RMSProp optimizer configuration.');
+        }
         $this->learningRate = $learningRate;
         $this->beta = $beta;
         $this->epsilon = $epsilon;
@@ -30,6 +34,9 @@ class RMSProp implements OptimizerInterface {
 
                 $this->cache[$i][$r][$c] = $this->beta * $this->cache[$i][$r][$c] + (1 - $this->beta) * $g * $g;
 
+                if (!is_finite($this->cache[$i][$r][$c])) {
+                    throw new \RuntimeException('RMSProp cache overflow.');
+                }
                 $update = $this->learningRate * $g / (sqrt($this->cache[$i][$r][$c]) + $this->epsilon);
                 $weights[$r][$c] -= $update;
             }
@@ -38,6 +45,18 @@ class RMSProp implements OptimizerInterface {
         for ($j = 0; $j < count($db); $j++) {
             $biases[$j] -= $this->learningRate * $db[$j];
         }
+    }
+
+    public function getConfig(): array {
+        return [$this->learningRate, $this->beta, $this->epsilon];
+    }
+
+    public function getState(): array {
+        return $this->cache;
+    }
+
+    public function setState(array $state): void {
+        $this->cache = $state;
     }
 
     public function reset(): void {

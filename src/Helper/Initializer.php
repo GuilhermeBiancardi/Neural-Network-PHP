@@ -4,17 +4,21 @@ declare (strict_types = 1);
 namespace NeuralNetwork\Helper;
 
 class Initializer {
-    public static function xavier(int $inputSize, int $outputSize): float {
+    public static function xavier(int $inputSize, int $outputSize, ?\Random\Randomizer $random = null): float {
         $limit = sqrt(6 / ($inputSize + $outputSize));
-        return (mt_rand() / mt_getrandmax()) * 2 * $limit - $limit;
+        return (self::uniform($random)) * 2 * $limit - $limit;
     }
 
-    public static function he(int $inputSize): float {
+    public static function he(int $inputSize, ?\Random\Randomizer $random = null): float {
         $std = sqrt(2.0 / $inputSize);
         // Box-Muller transform for normal distribution
-        $u1 = mt_rand() / mt_getrandmax();
-        $u2 = mt_rand() / mt_getrandmax();
+        $u1 = 1.0 - self::uniform($random);
+        $u2 = self::uniform($random);
         $z = sqrt(-2.0 * log($u1)) * cos(2.0 * M_PI * $u2);
         return $z * $std;
+    }
+    public static function uniform(?\Random\Randomizer $random = null): float {
+        $value = $random === null ? mt_rand() : $random->getInt(0, mt_getrandmax());
+        return $value / (mt_getrandmax() + 1.0);
     }
 }

@@ -34,14 +34,18 @@ class Softmax implements ActivationInterface {
     }
 
     public function derivative(array $input): array {
-        // Softmax derivative is complex (Jacobian).
-        // However, when combined with CrossEntropy, the delta is simply (Output - Target).
-        // If this is called, it returns 1.0 as a placeholder, assuming the Loss function handles the delta calculation correctly.
-        // This is a common optimization/simplification in simple implementations.
-        $result = [];
-        for ($i = 0; $i < count($input); $i++) {
-            for ($j = 0; $j < count($input[0]); $j++) {
-                $result[$i][$j] = 1.0;
+        throw new \LogicException('Softmax has a Jacobian. Use backward() with an upstream gradient.');
+    }
+
+    public function backward(array $probabilities, array $gradient): array {
+        $result = $gradient;
+        for ($sample = 0; $sample < count($probabilities[0]); $sample++) {
+            $dot = 0.0;
+            foreach ($probabilities as $class => $row) {
+                $dot += $row[$sample] * $gradient[$class][$sample];
+            }
+            foreach ($probabilities as $class => $row) {
+                $result[$class][$sample] = $row[$sample] * ($gradient[$class][$sample] - $dot);
             }
         }
         return $result;

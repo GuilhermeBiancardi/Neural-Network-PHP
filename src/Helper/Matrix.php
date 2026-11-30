@@ -7,70 +7,41 @@ use InvalidArgumentException;
 use Tensor\Matrix as TensorMatrix;
 
 class Matrix {
-    // Backend detection cache
     private static ?string $backend = null;
-    private static ?bool $tensorAvailable = null;
     private static ?bool $rindowAvailable = null;
-    private static $matrixOperator = null;
-
-    // Configuration
+    private static ?bool $gpuAvailable = null;
+    private static ?\Rindow\Math\Matrix\MatrixOperator $matrixOperator = null;
+    private static ?\Rindow\Math\Matrix\LinearAlgebraCL $gpu = null;
     private static bool $verbose = false;
     private static ?string $preferredBackend = null;
 
-    /**
-     * Detect and return the best available backend
-     * Priority: Rindow (GPU) -> Tensor (CPU optimized) -> PHP (pure)
-     */
     private static function detectBackend(): string {
-        if (self::$backend !== null) {
-            return self::$backend;
-        }
-
-        // Check if user has set a preferred backend
-        if (self::$preferredBackend !== null) {
-            self::$backend = self::$preferredBackend;
+        if (self::$backend === null) {
+            self::$backend = self::$preferredBackend ?? match (true) {
+                self::isGpuAvailable() => 'opencl',
+                self::isTensorAvailable() => 'tensor',
+                self::isRindowAvailable() && self::$matrixOperator->isAdvanced() => 'rindow',
+                default => 'php',
+            };
             if (self::$verbose) {
-                echo "[Matrix] Using preferred backend: " . self::$backend . "\n";
-            }
-            return self::$backend;
-        }
-
-        // Auto-detect best available backend
-        if (self::isRindowAvailable()) {
-            self::$backend = 'rindow';
-            if (self::$verbose) {
-                echo "[Matrix] GPU Acceleration enabled via Rindow Math Matrix (OpenCL)\n";
-            }
-        } elseif (self::isTensorAvailable()) {
-            self::$backend = 'tensor';
-            if (self::$verbose) {
-                echo "[Matrix] Using Tensor extension (CPU optimized)\n";
-            }
-        } else {
-            self::$backend = 'php';
-            if (self::$verbose) {
-                echo "[Matrix] Using pure PHP implementation (slowest)\n";
+                echo '[Matrix] Backend: ' . self::$backend . "\n";
             }
         }
-
         return self::$backend;
     }
 
-    /**
-     * Check if Rindow Math Matrix is available
-     */
     public static function isRindowAvailable(): bool {
         if (self::$rindowAvailable === null) {
-            self::$rindowAvailable = class_exists('Rindow\\Math\\Matrix\\MatrixOperator');
-
-            if (self::$rindowAvailable) {
+            self::$rindowAvailable = false;
+            if (class_exists(\Rindow\Math\Matrix\MatrixOperator::class)) {
                 try {
-                    // Try to instantiate to verify it works
-                    self::getMatrixOperator();
-                } catch (\Exception $e) {
-                    self::$rindowAvailable = false;
+                    $operator = new \Rindow\Math\Matrix\MatrixOperator();
+                    $probe = $operator->array([[1.0]]);
+                    self::$rindowAvailable = (float) $operator->la()->gemm($probe, $probe)->toArray()[0][0] === 1.0;
+                    self::$matrixOperator = $operator;
+                } catch (\Throwable $error) {
                     if (self::$verbose) {
-                        echo "[Matrix] Rindow available but failed to initialize: " . $e->getMessage() . "\n";
+                        echo '[Matrix] Rindow CPU unavailable: ' . $error->getMessage() . "\n";
                     }
                 }
             }
@@ -78,65 +49,64 @@ class Matrix {
         return self::$rindowAvailable;
     }
 
-    /**
-     * Check if Tensor extension is available
-     */
     public static function isTensorAvailable(): bool {
-        if (self::$tensorAvailable === null) {
-            self::$tensorAvailable = extension_loaded('tensor') && class_exists('Tensor\\Matrix');
-        }
-        return self::$tensorAvailable;
+        return extension_loaded('tensor') && class_exists(TensorMatrix::class);
     }
 
-    /**
-     * Get or create Rindow MatrixOperator instance
-     */
-    private static function getMatrixOperator() {
-        if (self::$matrixOperator === null) {
-            self::$matrixOperator = new \Rindow\Math\Matrix\MatrixOperator();
-        }
-        return self::$matrixOperator;
-    }
-
-    /**
-     * Check if GPU acceleration is available
-     */
     public static function isGpuAvailable(): bool {
-        return self::isRindowAvailable();
+        if (self::$gpuAvailable === null) {
+            self::$gpuAvailable = false;
+            if (self::isRindowAvailable()) {
+                try {
+                    $gpu = self::$matrixOperator->laAccelerated('clblast', [
+                        'deviceType' => \Interop\Polite\Math\Matrix\OpenCL::CL_DEVICE_TYPE_GPU,
+                    ]);
+                    $probe = $gpu->array(self::$matrixOperator->array([[1.0]]));
+                    $result = $gpu->toNDArray($gpu->gemm($probe, $probe))->toArray();
+                    self::$gpu = $gpu;
+                    self::$gpuAvailable = (float) $result[0][0] === 1.0;
+                } catch (\Throwable $error) {
+                    if (self::$verbose) {
+                        echo '[Matrix] OpenCL GPU unavailable: ' . $error->getMessage() . "\n";
+                    }
+                }
+            }
+        }
+        return self::$gpuAvailable;
     }
 
-    /**
-     * Get information about the current backend
-     */
     public static function getBackendInfo(): array {
         $backend = self::detectBackend();
-
         return [
             'backend' => $backend,
-            'gpu_enabled' => $backend === 'rindow',
+            'gpu_enabled' => $backend === 'opencl',
+            'gpu_available' => self::isGpuAvailable(),
             'rindow_available' => self::isRindowAvailable(),
+            'rindow_native' => self::isRindowAvailable() && self::$matrixOperator->isAdvanced(),
             'tensor_available' => self::isTensorAvailable(),
             'description' => match ($backend) {
-                'rindow' => 'GPU acceleration via Rindow Math Matrix (OpenCL)',
+                'opencl' => 'OpenCL GPU matrix multiplication via Rindow and CLBlast',
+                'rindow' => self::$matrixOperator->isAdvanced()
+                    ? 'Rindow native CPU matrix multiplication' : 'Rindow PHP CPU matrix multiplication',
                 'tensor' => 'CPU optimization via Tensor extension',
                 'php' => 'Pure PHP implementation',
-                default => 'Unknown backend'
             },
         ];
     }
 
-    /**
-     * Set preferred backend (for testing or forcing specific implementation)
-     *
-     * @param string|null $backend 'rindow', 'tensor', 'php', or null for auto-detect
-     */
     public static function setPreferredBackend(?string $backend): void {
-        if ($backend !== null && !in_array($backend, ['rindow', 'tensor', 'php'])) {
-            throw new InvalidArgumentException("Invalid backend: $backend. Must be 'rindow', 'tensor', 'php', or null");
+        $available = match ($backend) {
+            null, 'php' => true,
+            'opencl' => self::isGpuAvailable(),
+            'rindow' => self::isRindowAvailable(),
+            'tensor' => self::isTensorAvailable(),
+            default => throw new InvalidArgumentException("Unknown backend: $backend."),
+        };
+        if (!$available) {
+            throw new InvalidArgumentException("Backend $backend is unavailable.");
         }
-
         self::$preferredBackend = $backend;
-        self::$backend = null; // Reset to force re-detection
+        self::$backend = null;
     }
 
     /**
@@ -149,54 +119,37 @@ class Matrix {
     // ==================== Matrix Operations ====================
 
     public static function multiply(array $a, array $b): array {
-        $backend = self::detectBackend();
+        [, $columns] = self::matrixShape($a);
+        [$rows] = self::matrixShape($b);
+        if ($columns !== $rows) {
+            throw new InvalidArgumentException('Matrix dimensions mismatch for multiplication.');
+        }
 
-        return match ($backend) {
-            'rindow' => self::multiplyRindow($a, $b),
-            'tensor' => self::multiplyTensor($a, $b),
-            default => self::multiplyPHP($a, $b)
+        return match (self::detectBackend()) {
+            'opencl' => self::multiplyRindow($a, $b, true),
+            'rindow' => self::multiplyRindow($a, $b, false),
+            'tensor' => TensorMatrix::quick($a)->matmul(TensorMatrix::quick($b))->asArray(),
+            default => self::multiplyPHP($a, $b),
         };
     }
 
-    private static function multiplyRindow(array $a, array $b): array {
-        $mo = self::getMatrixOperator();
-        $ndA = $mo->array($a);
-        $ndB = $mo->array($b);
-
-        // Use la()->gemm() for matrix multiplication
-        // gemm: C = alpha * A @ B + beta * C
-        $m = count($a);
-        $n = count($b[0]);
-        $k = count($a[0]);
-
-        $result = $mo->zeros([$m, $n]);
-        $mo->la()->gemm($ndA, $ndB, 1.0, 0.0, $result);
-
-        return $result->toArray();
-    }
-
-    private static function multiplyTensor(array $a, array $b): array {
-        try {
-            $tA = TensorMatrix::quick($a);
-            $tB = TensorMatrix::quick($b);
-            return $tA->matmul($tB)->asArray();
-        } catch (\Exception $e) {
-            throw $e;
+    private static function multiplyRindow(array $a, array $b, bool $gpu): array {
+        $operator = self::$matrixOperator;
+        $dtype = $gpu ? \Interop\Polite\Math\Matrix\NDArray::float32 : \Interop\Polite\Math\Matrix\NDArray::float64;
+        $left = $operator->array($a, $dtype);
+        $right = $operator->array($b, $dtype);
+        if ($gpu) {
+            $result = self::$gpu->gemm(self::$gpu->array($left), self::$gpu->array($right));
+            return self::$gpu->toNDArray($result)->toArray();
         }
+        return $operator->la()->gemm($left, $right)->toArray();
     }
 
     private static function multiplyPHP(array $a, array $b): array {
         $r1 = count($a);
         $c1 = count($a[0]);
-        $r2 = count($b);
         $c2 = count($b[0]);
-
-        if ($c1 !== $r2) {
-            throw new InvalidArgumentException("Matrix dimensions mismatch for multiplication: $c1 != $r2");
-        }
-
-        // Optimization: Transpose B to access it row-wise (better cache locality)
-        $bT = self::transpose($b);
+        $bT = self::transposePHP($b);
 
         $result = [];
         for ($i = 0; $i < $r1; $i++) {
@@ -216,28 +169,14 @@ class Matrix {
     }
 
     public static function add(array $a, array $b): array {
-        $backend = self::detectBackend();
-
-        return match ($backend) {
-            'rindow' => self::addRindow($a, $b),
-            'tensor' => self::addTensor($a, $b),
-            default => self::addPHP($a, $b)
-        };
-    }
-
-    private static function addRindow(array $a, array $b): array {
-        // Rindow's add is complex, use PHP fallback for element-wise ops
+        self::checkDimensions($a, $b, 'addition');
+        if (self::detectBackend() === 'tensor') {
+            return TensorMatrix::quick($a)->add(TensorMatrix::quick($b))->asArray();
+        }
         return self::addPHP($a, $b);
     }
 
-    private static function addTensor(array $a, array $b): array {
-        $tA = TensorMatrix::quick($a);
-        $tB = TensorMatrix::quick($b);
-        return $tA->add($tB)->asArray();
-    }
-
     private static function addPHP(array $a, array $b): array {
-        self::checkDimensions($a, $b, 'addition');
         $result = [];
         $rows = count($a);
         $cols = count($a[0]);
@@ -253,28 +192,14 @@ class Matrix {
     }
 
     public static function subtract(array $a, array $b): array {
-        $backend = self::detectBackend();
-
-        return match ($backend) {
-            'rindow' => self::subtractRindow($a, $b),
-            'tensor' => self::subtractTensor($a, $b),
-            default => self::subtractPHP($a, $b)
-        };
-    }
-
-    private static function subtractRindow(array $a, array $b): array {
-        // Rindow's sub is complex, use PHP fallback for element-wise ops
+        self::checkDimensions($a, $b, 'subtraction');
+        if (self::detectBackend() === 'tensor') {
+            return TensorMatrix::quick($a)->subtract(TensorMatrix::quick($b))->asArray();
+        }
         return self::subtractPHP($a, $b);
     }
 
-    private static function subtractTensor(array $a, array $b): array {
-        $tA = TensorMatrix::quick($a);
-        $tB = TensorMatrix::quick($b);
-        return $tA->subtract($tB)->asArray();
-    }
-
     private static function subtractPHP(array $a, array $b): array {
-        self::checkDimensions($a, $b, 'subtraction');
         $result = [];
         $rows = count($a);
         $cols = count($a[0]);
@@ -290,28 +215,14 @@ class Matrix {
     }
 
     public static function hadamard(array $a, array $b): array {
-        $backend = self::detectBackend();
-
-        return match ($backend) {
-            'rindow' => self::hadamardRindow($a, $b),
-            'tensor' => self::hadamardTensor($a, $b),
-            default => self::hadamardPHP($a, $b)
-        };
-    }
-
-    private static function hadamardRindow(array $a, array $b): array {
-        // Rindow's element-wise multiply is complex, use PHP fallback
+        self::checkDimensions($a, $b, 'Hadamard product');
+        if (self::detectBackend() === 'tensor') {
+            return TensorMatrix::quick($a)->multiply(TensorMatrix::quick($b))->asArray();
+        }
         return self::hadamardPHP($a, $b);
     }
 
-    private static function hadamardTensor(array $a, array $b): array {
-        $tA = TensorMatrix::quick($a);
-        $tB = TensorMatrix::quick($b);
-        return $tA->multiply($tB)->asArray();
-    }
-
     private static function hadamardPHP(array $a, array $b): array {
-        self::checkDimensions($a, $b, 'Hadamard product');
         $result = [];
         $rows = count($a);
         $cols = count($a[0]);
@@ -327,24 +238,11 @@ class Matrix {
     }
 
     public static function transpose(array $m): array {
-        $backend = self::detectBackend();
-
-        return match ($backend) {
-            'rindow' => self::transposeRindow($m),
-            'tensor' => self::transposeTensor($m),
-            default => self::transposePHP($m)
-        };
-    }
-
-    private static function transposeRindow(array $m): array {
-        $mo = self::getMatrixOperator();
-        $ndM = $mo->array($m);
-        return $mo->transpose($ndM)->toArray();
-    }
-
-    private static function transposeTensor(array $m): array {
-        $tM = TensorMatrix::quick($m);
-        return $tM->transpose()->asArray();
+        self::matrixShape($m);
+        if (self::detectBackend() === 'tensor') {
+            return TensorMatrix::quick($m)->transpose()->asArray();
+        }
+        return self::transposePHP($m);
     }
 
     private static function transposePHP(array $m): array {
@@ -363,24 +261,8 @@ class Matrix {
     }
 
     public static function clip(array $m, float $min, float $max): array {
-        $backend = self::detectBackend();
-
-        return match ($backend) {
-            'rindow' => self::clipRindow($m, $min, $max),
-            'tensor' => self::clipTensor($m, $min, $max),
-            default => self::clipPHP($m, $min, $max)
-        };
-    }
-
-    private static function clipRindow(array $m, float $min, float $max): array {
-        $mo = self::getMatrixOperator();
-        $ndM = $mo->array($m);
-        return $mo->clip($ndM, $min, $max)->toArray();
-    }
-
-    private static function clipTensor(array $m, float $min, float $max): array {
-        $tM = TensorMatrix::quick($m);
-        return $tM->clip($min, $max)->asArray();
+        self::matrixShape($m);
+        return self::clipPHP($m, $min, $max);
     }
 
     private static function clipPHP(array $m, float $min, float $max): array {
@@ -396,23 +278,8 @@ class Matrix {
     }
 
     public static function scalarMultiply(array $matrix, float $scalar): array {
-        $backend = self::detectBackend();
-
-        return match ($backend) {
-            'rindow' => self::scalarMultiplyRindow($matrix, $scalar),
-            'tensor' => self::scalarMultiplyTensor($matrix, $scalar),
-            default => self::scalarMultiplyPHP($matrix, $scalar)
-        };
-    }
-
-    private static function scalarMultiplyRindow(array $matrix, float $scalar): array {
-        // Rindow's scal modifies in-place, use PHP fallback
+        self::matrixShape($matrix);
         return self::scalarMultiplyPHP($matrix, $scalar);
-    }
-
-    private static function scalarMultiplyTensor(array $matrix, float $scalar): array {
-        $tM = TensorMatrix::quick($matrix);
-        return $tM->multiply($scalar)->asArray();
     }
 
     private static function scalarMultiplyPHP(array $matrix, float $scalar): array {
@@ -428,8 +295,16 @@ class Matrix {
     }
 
     public static function checkDimensions(array $a, array $b, string $operation): void {
-        if (count($a) !== count($b) || count($a[0]) !== count($b[0])) {
+        if (self::matrixShape($a) !== self::matrixShape($b)) {
             throw new InvalidArgumentException("Matrix dimensions mismatch for $operation.");
         }
+    }
+
+    private static function matrixShape(array $matrix): array {
+        $shape = TensorShape::of($matrix, 'Matrix');
+        if (count($shape) !== 2) {
+            throw new InvalidArgumentException('Expected a two-dimensional matrix.');
+        }
+        return $shape;
     }
 }

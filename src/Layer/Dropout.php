@@ -10,72 +10,37 @@ class Dropout implements LayerInterface {
     private array $mask = [];
 
     public function __construct(float $rate = 0.5) {
-        $this->rate = max(0.0, min(1.0, $rate));
+        if (!is_finite($rate) || $rate < 0 || $rate >= 1) {
+            throw new \InvalidArgumentException('Dropout rate must be in [0, 1).');
+        }
+        $this->rate = $rate;
     }
 
     public function forward(array $input, bool $training = false): array {
-        if (!$training || $this->rate <= 0.0 || $this->rate >= 1.0) {
+        return $this->forwardWithRandom($input, $training, null);
+    }
+
+    public function forwardWithRandom(array $input, bool $training, ?\Random\Randomizer $random): array {
+        $this->mask = [];
+        if (!$training || $this->rate === 0.0) {
             return $input;
         }
 
-        $this->mask = [];
-        $keepProb = 1.0 - $this->rate;
-        $scale = 1.0 / $keepProb; // Inverted dropout
-
-        $output = [];
-        foreach ($input as $row) {
-            $maskRow = [];
-            $outRow = [];
-            foreach ($row as $val) {
-                // Handle multi-dimensional input recursively?
-                // Usually Dropout is applied to Flattened or Dense output (1D per sample) or Feature Maps (2D/3D).
-                // Let's assume input is array of numbers or array of arrays.
-                // If input is 4D (Conv2D output), we drop entire features or elements?
-                // Standard Dropout drops individual elements.
-                // SpatialDropout drops entire feature maps.
-                // Let's implement element-wise dropout for any shape.
-                // But recursion is slow.
-                // Let's assume input is 2D (batch, features) for now as it's most common after Dense.
-                // If input is 4D, we need recursion.
-
-                // Let's use a recursive helper.
-                // But wait, forward() signature says array.
-            }
-        }
-
-        // Recursive implementation for any shape
-        return $this->applyDropout($input, $training);
-    }
-
-    private function applyDropout(array $input, bool $training): array {
-        $output = [];
-        $mask = [];
-        $keepProb = 1.0 - $this->rate;
-        $scale = 1.0 / $keepProb;
-
-        foreach ($input as $key => $val) {
-            if (is_array($val)) {
-                [$outSub, $maskSub] = $this->applyDropoutRecursive($val, $scale, $keepProb);
-                $output[$key] = $outSub;
-                $mask[$key] = $maskSub;
-            } else {
-                // Should not happen at top level if batch
-            }
-        }
-        $this->mask = $mask;
+        $keepProbability = 1.0 - $this->rate;
+        [$output, $this->mask] = $this->applyDropoutRecursive($input, 1.0 / $keepProbability, $keepProbability, $random);
         return $output;
     }
 
-    private function applyDropoutRecursive(array $input, float $scale, float $keepProb): array {
+    private function applyDropoutRecursive(array $input, float $scale, float $keepProb, ?\Random\Randomizer $random): array {
         $output = [];
         $mask = [];
         foreach ($input as $key => $val) {
             if (is_array($val)) {
-                [$outSub, $maskSub] = $this->applyDropoutRecursive($val, $scale, $keepProb);
+                [$outSub, $maskSub] = $this->applyDropoutRecursive($val, $scale, $keepProb, $random);
                 $output[$key] = $outSub;
                 $mask[$key] = $maskSub;
             } else {
-                if ((mt_rand() / mt_getrandmax()) < $keepProb) {
+                if (\NeuralNetwork\Helper\Initializer::uniform($random) < $keepProb) {
                     $output[$key] = $val * $scale;
                     $mask[$key] = $scale;
                 } else {
@@ -89,7 +54,7 @@ class Dropout implements LayerInterface {
 
     public function backward(array $outputGradient): array {
         // Apply mask to gradient
-        return $this->applyMask($outputGradient, $this->mask);
+        return $this->mask === [] ? $outputGradient : $this->applyMask($outputGradient, $this->mask);
     }
 
     private function applyMask(array $grad, array $mask): array {

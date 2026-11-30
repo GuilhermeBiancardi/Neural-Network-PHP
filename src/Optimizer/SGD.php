@@ -12,6 +12,10 @@ class SGD implements OptimizerInterface {
     private array $prevDeltaWeights = [];
 
     public function __construct(float $learningRate = 0.1, float $momentum = 0.0, float $weightDecay = 0.0, float $clipValue = 0.0) {
+        if (!is_finite($learningRate) || $learningRate <= 0
+            || !is_finite($momentum) || $momentum < 0 || $momentum >= 1 || !is_finite($weightDecay) || $weightDecay < 0 || !is_finite($clipValue) || $clipValue < 0) {
+            throw new \InvalidArgumentException('Invalid SGD optimizer configuration.');
+        }
         $this->learningRate = $learningRate;
         $this->momentum = $momentum;
         $this->weightDecay = $weightDecay;
@@ -65,6 +69,18 @@ class SGD implements OptimizerInterface {
         for ($j = 0; $j < count($db); $j++) {
             $biases[$j] -= $this->learningRate * $db[$j];
         }
+    }
+
+    public function getConfig(): array {
+        return [$this->learningRate, $this->momentum, $this->weightDecay, $this->clipValue];
+    }
+
+    public function getState(): array {
+        return $this->prevDeltaWeights;
+    }
+
+    public function setState(array $state): void {
+        $this->prevDeltaWeights = $state;
     }
 
     public function reset(): void {

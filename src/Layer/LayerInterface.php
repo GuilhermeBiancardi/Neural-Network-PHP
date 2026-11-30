@@ -15,7 +15,8 @@ interface LayerInterface {
     public function forward(array $input, bool $training = false): array;
 
     /**
-     * Backward pass.
+     * Backward pass. Parameter gradients sum contributions from the batch;
+     * the upstream loss gradient already includes any reduction.
      * @param array $outputGradient Gradient of loss w.r.t output
      * @return array Gradient of loss w.r.t input
      */
@@ -29,7 +30,7 @@ interface LayerInterface {
     public function updateParams(OptimizerInterface $optimizer, int $layerIndex): void;
 
     /**
-     * Get layer parameters (weights, biases, etc.) for serialization.
+     * Get the layer state needed to restore training or inference.
      * @return array
      */
     public function getParams(): array;

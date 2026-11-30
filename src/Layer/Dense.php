@@ -38,7 +38,10 @@ class Dense implements LayerInterface {
     private array $dW = [];
     private array $db = [];
 
-    public function __construct(int $inputSize, int $outputSize, $activation = null, string $init = 'xavier') {
+    public function __construct(int $inputSize, int $outputSize, $activation = null, string $init = 'xavier', ?\Random\Randomizer $random = null) {
+        if (min($inputSize, $outputSize) < 1 || !in_array($init, ['xavier', 'he'], true)) {
+            throw new \InvalidArgumentException('Dense requires positive sizes and a valid initializer.');
+        }
         $this->inputSize = $inputSize;
         $this->outputSize = $outputSize;
 
@@ -65,10 +68,10 @@ class Dense implements LayerInterface {
             $this->activation = $activation ?? new Sigmoid();
         }
 
-        $this->initParams($init);
+        $this->initParams($init, $random);
     }
 
-    private function initParams(string $method): void {
+    private function initParams(string $method, ?\Random\Randomizer $random): void {
         $this->weights = [];
         $this->biases = [];
 
@@ -76,9 +79,9 @@ class Dense implements LayerInterface {
             $this->weights[$j] = [];
             for ($k = 0; $k < $this->inputSize; $k++) {
                 if ($method === 'he' || $this->activation instanceof Relu) {
-                    $this->weights[$j][$k] = Initializer::he($this->inputSize);
+                    $this->weights[$j][$k] = Initializer::he($this->inputSize, $random);
                 } else {
-                    $this->weights[$j][$k] = Initializer::xavier($this->inputSize, $this->outputSize);
+                    $this->weights[$j][$k] = Initializer::xavier($this->inputSize, $this->outputSize, $random);
                 }
             }
             $this->biases[$j] = 0.0;
@@ -86,6 +89,19 @@ class Dense implements LayerInterface {
     }
 
     public function forward(array $input, bool $training = false): array {
+        $this->activatedOutput = $this->activation->activate($this->linearOutput($input));
+        return Matrix::transpose($this->activatedOutput);
+    }
+
+    public function supportsClassification(): bool {
+        return $this->activation instanceof Softmax || $this->activation instanceof Linear;
+    }
+
+    public function forwardLogits(array $input): array {
+        return Matrix::transpose($this->linearOutput($input));
+    }
+
+    private function linearOutput(array $input): array {
         // Input: (batch_size x input_size)
         $this->input = Matrix::transpose($input); // (input_size x batch_size)
 
@@ -100,38 +116,29 @@ class Dense implements LayerInterface {
         }
 
         $this->output = $z;
-        $this->activatedOutput = $this->activation->activate($z);
-        return Matrix::transpose($this->activatedOutput);
+        return $z;
     }
 
     public function backward(array $outputGradient): array {
         // outputGradient: (batch_size x output_size)
         $outputGradientT = Matrix::transpose($outputGradient); // (output_size x batch_size)
 
-        $derivative = $this->activation->derivative($this->output);
-        $dZ = Matrix::hadamard($outputGradientT, $derivative);
+        $dZ = $this->activation instanceof Softmax
+            ? $this->activation->backward($this->activatedOutput, $outputGradientT)
+            : Matrix::hadamard($outputGradientT, $this->activation->derivative($this->output));
+        return $this->backwardLinear($dZ);
+    }
 
+    public function backwardLogits(array $gradient): array {
+        return $this->backwardLinear(Matrix::transpose($gradient));
+    }
+
+    private function backwardLinear(array $dZ): array {
         // dW = dZ * input^T
         $inputT = Matrix::transpose($this->input);
         $this->dW = Matrix::multiply($dZ, $inputT);
 
-        // db = mean over batch
-        $batchSize = count($dZ[0]);
-        $this->db = [];
-        for ($r = 0; $r < count($dZ); $r++) {
-            $sum = 0.0;
-            foreach ($dZ[$r] as $val) {
-                $sum += $val;
-            }
-            $this->db[$r] = $sum / $batchSize;
-        }
-
-        // Average dW over batch
-        for ($r = 0; $r < count($this->dW); $r++) {
-            for ($c = 0; $c < count($this->dW[0]); $c++) {
-                $this->dW[$r][$c] /= $batchSize;
-            }
-        }
+        $this->db = array_map(array_sum(...), $dZ);
 
         // Gradient w.r.t input
         $weightsT = Matrix::transpose($this->weights);
@@ -148,6 +155,7 @@ class Dense implements LayerInterface {
             'weights' => $this->weights,
             'biases' => $this->biases,
             'activation' => get_class($this->activation),
+            'activation_options' => method_exists($this->activation, 'getConfig') ? $this->activation->getConfig() : [],
             'input_size' => $this->inputSize,
             'output_size' => $this->outputSize,
         ];
@@ -161,11 +169,18 @@ class Dense implements LayerInterface {
 
         // Restore activation function
         $activationClass = $params['activation'];
-        $this->activation = new $activationClass();
+        $options = $params['activation_options'] ?? [];
+        if (!isset($this->activation) || get_class($this->activation) !== $activationClass
+            || (method_exists($this->activation, 'getConfig') && $this->activation->getConfig() !== $options)) {
+            $this->activation = new $activationClass(...$options);
+        }
     }
 
     public function getOutputShape(array $inputShape): array {
         // Input shape: [batch_size, input_size]
+        if (count($inputShape) !== 2 || $inputShape[1] !== $this->inputSize) {
+            throw new \InvalidArgumentException("Dense expects {$this->inputSize} input features.");
+        }
         return [$inputShape[0], $this->outputSize];
     }
 }

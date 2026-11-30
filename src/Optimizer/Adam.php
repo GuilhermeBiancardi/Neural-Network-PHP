@@ -1,67 +1,82 @@
 <?php
-declare (strict_types = 1);
+declare(strict_types=1);
 
 namespace NeuralNetwork\Optimizer;
 
+use InvalidArgumentException;
+
 class Adam implements OptimizerInterface {
-    private float $learningRate;
-    private float $beta1;
-    private float $beta2;
-    private float $epsilon;
+    private array $state = [];
 
-    private array $m = [];
-    private array $v = [];
-    private int $t = 0; // Time step
-
-    public function __construct(float $learningRate = 0.001, float $beta1 = 0.9, float $beta2 = 0.999, float $epsilon = 1e-8) {
-        $this->learningRate = $learningRate;
-        $this->beta1 = $beta1;
-        $this->beta2 = $beta2;
-        $this->epsilon = $epsilon;
+    public function __construct(
+        private readonly float $learningRate = 0.001,
+        private readonly float $beta1 = 0.9,
+        private readonly float $beta2 = 0.999,
+        private readonly float $epsilon = 1e-8,
+        private readonly float $clipValue = 0.0
+    ) {
+        if (!is_finite($learningRate) || $learningRate <= 0 || !is_finite($epsilon) || $epsilon <= 0
+            || !is_finite($beta1) || $beta1 < 0 || $beta1 >= 1
+            || !is_finite($beta2) || $beta2 < 0 || $beta2 >= 1
+            || !is_finite($clipValue) || $clipValue < 0) {
+            throw new InvalidArgumentException('Invalid Adam optimizer configuration.');
+        }
     }
 
     public function update(int $layerIndex, array &$weights, array &$biases, array $dW, array $db): void {
-        $i = $layerIndex;
-        $this->t++; // Increment time step (globally or per layer? Usually global but here called per layer. Let's assume called once per batch per layer. Ideally t should be managed outside or per parameter group).
-        // Actually, t should be incremented once per update step, not per layer.
-        // But since we don't have a global step controller, we can just use a local t per layer or ignore bias correction for simplicity (like the original code).
-        // Let's use local t per layer for correctness if we want bias correction.
-        // Or just use raw moments as in the original code.
-        // Let's stick to the original code's logic but cleaner.
+        $state = $this->state[$layerIndex] ?? ['step' => 0, 'weights' => [], 'biases' => []];
+        $step = ++$state['step'];
+        $firstCorrection = 1.0 - $this->beta1 ** $step;
+        $secondCorrection = 1.0 - $this->beta2 ** $step;
 
-        if (!isset($this->m[$i])) {
-            $r = count($weights);
-            $c = count($weights[0]);
-            $this->m[$i] = array_fill(0, $r, array_fill(0, $c, 0.0));
-            $this->v[$i] = array_fill(0, $r, array_fill(0, $c, 0.0));
-        }
-
-        for ($r = 0; $r < count($dW); $r++) {
-            for ($c = 0; $c < count($dW[0]); $c++) {
-                $g = $dW[$r][$c];
-
-                // Update moments
-                $this->m[$i][$r][$c] = $this->beta1 * $this->m[$i][$r][$c] + (1 - $this->beta1) * $g;
-                $this->v[$i][$r][$c] = $this->beta2 * $this->v[$i][$r][$c] + (1 - $this->beta2) * $g * $g;
-
-                // Bias correction (omitted for consistency with original simple implementation, or add if desired)
-                // $mHat = $this->m[$i][$r][$c] / (1 - pow($this->beta1, $this->t));
-                // $vHat = $this->v[$i][$r][$c] / (1 - pow($this->beta2, $this->t));
-
-                $update = $this->learningRate * $this->m[$i][$r][$c] / (sqrt($this->v[$i][$r][$c]) + $this->epsilon);
-                $weights[$r][$c] -= $update;
+        foreach ($dW as $row => $gradients) {
+            foreach ($gradients as $column => $gradient) {
+                $moments = &$state['weights'][$row][$column];
+                $weights[$row][$column] = $this->decayWeight($weights[$row][$column], $this->learningRate)
+                    - $this->delta($gradient, $moments, $firstCorrection, $secondCorrection);
             }
         }
-
-        // Biases (Standard SGD for biases usually, or apply Adam too. Original code applied SGD to biases).
-        for ($j = 0; $j < count($db); $j++) {
-            $biases[$j] -= $this->learningRate * $db[$j];
+        foreach ($db as $index => $gradient) {
+            $moments = &$state['biases'][$index];
+            $biases[$index] -= $this->delta($gradient, $moments, $firstCorrection, $secondCorrection);
         }
+        unset($moments);
+        $this->state[$layerIndex] = $state;
+    }
+
+    protected function decayWeight(float $weight, float $learningRate): float {
+        return $weight;
+    }
+
+    private function delta(float $gradient, ?array &$moments, float $firstCorrection, float $secondCorrection): float {
+        if ($this->clipValue > 0) {
+            $gradient = max(-$this->clipValue, min($this->clipValue, $gradient));
+        }
+        [$first, $second] = $moments ?? [0.0, 0.0];
+        $first = $this->beta1 * $first + (1.0 - $this->beta1) * $gradient;
+        $second = $this->beta2 * $second + (1.0 - $this->beta2) * $gradient ** 2;
+        $moments = [$first, $second];
+        if (!is_finite($second)) {
+            throw new \RuntimeException('Adam moment overflow.');
+        }
+
+        return $this->learningRate * ($first / $firstCorrection)
+            / (sqrt($second / $secondCorrection) + $this->epsilon);
+    }
+
+    public function getConfig(): array {
+        return [$this->learningRate, $this->beta1, $this->beta2, $this->epsilon, $this->clipValue];
+    }
+
+    public function getState(): array {
+        return $this->state;
+    }
+
+    public function setState(array $state): void {
+        $this->state = $state;
     }
 
     public function reset(): void {
-        $this->m = [];
-        $this->v = [];
-        $this->t = 0;
+        $this->state = [];
     }
 }

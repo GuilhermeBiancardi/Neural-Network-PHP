@@ -20,9 +20,7 @@ class MSE implements LossFunctionInterface {
     }
 
     public function calculateGradient(array $output, array $target): array {
-        // dC/dA = -(Target - Output) = Output - Target
-        // But we usually return the error term that will be multiplied by activation derivative.
-        // For MSE, Error = (Output - Target).
-        return Matrix::subtract($output, $target);
+        $difference = Matrix::subtract($output, $target);
+        return Matrix::scalarMultiply($difference, 2.0 / (count($output) * count($output[0])));
     }
 }

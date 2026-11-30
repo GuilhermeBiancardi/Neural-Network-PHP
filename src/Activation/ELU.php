@@ -7,6 +7,9 @@ class ELU implements ActivationInterface {
     private float $alpha;
 
     public function __construct(float $alpha = 1.0) {
+        if (!is_finite($alpha) || $alpha < 0) {
+            throw new \InvalidArgumentException('Activation alpha must be finite and non-negative.');
+        }
         $this->alpha = $alpha;
     }
 
@@ -34,6 +37,10 @@ class ELU implements ActivationInterface {
             $output[] = $newRow;
         }
         return $output;
+    }
+
+    public function getConfig(): array {
+        return [$this->alpha];
     }
 
     public function getName(): string {

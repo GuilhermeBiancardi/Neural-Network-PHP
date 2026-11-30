@@ -24,7 +24,10 @@ class Conv2D implements LayerInterface {
     private array $dFilters = [];
     private array $dBias = [];
 
-    public function __construct(int $inChannels, int $outChannels, int $kernelSize, int $stride = 1, int $padding = 0) {
+    public function __construct(int $inChannels, int $outChannels, int $kernelSize, int $stride = 1, int $padding = 0, ?\Random\Randomizer $random = null) {
+        if (min($inChannels, $outChannels, $kernelSize, $stride) < 1 || $padding < 0) {
+            throw new \InvalidArgumentException('Invalid Conv2D dimensions.');
+        }
         $this->inChannels = $inChannels;
         $this->outChannels = $outChannels;
         $this->kernelSize = $kernelSize;
@@ -32,10 +35,10 @@ class Conv2D implements LayerInterface {
         $this->padding = $padding;
 
         // Initialize parameters
-        $this->initializeParams();
+        $this->initializeParams($random);
     }
 
-    private function initializeParams(): void {
+    private function initializeParams(?\Random\Randomizer $random): void {
         $scale = sqrt(2.0 / ($this->inChannels * $this->kernelSize * $this->kernelSize));
 
         for ($i = 0; $i < $this->outChannels; $i++) {
@@ -44,7 +47,7 @@ class Conv2D implements LayerInterface {
                 for ($k = 0; $k < $this->kernelSize; $k++) {
                     for ($l = 0; $l < $this->kernelSize; $l++) {
                         // He initialization
-                        $this->filters[$i][$j][$k][$l] = (rand(0, 1000) / 1000.0) * $scale * 2 - $scale;
+                        $this->filters[$i][$j][$k][$l] = (\NeuralNetwork\Helper\Initializer::uniform($random)) * $scale * 2 - $scale;
                     }
                 }
             }
@@ -165,18 +168,6 @@ class Conv2D implements LayerInterface {
             }
         }
 
-        // Average gradients over batch
-        for ($i = 0; $i < $this->outChannels; $i++) {
-            $this->dBias[$i] /= $batchSize;
-            for ($j = 0; $j < $this->inChannels; $j++) {
-                for ($k = 0; $k < $this->kernelSize; $k++) {
-                    for ($l = 0; $l < $this->kernelSize; $l++) {
-                        $this->dFilters[$i][$j][$k][$l] /= $batchSize;
-                    }
-                }
-            }
-        }
-
         return $dInput;
     }
 
@@ -241,12 +232,21 @@ class Conv2D implements LayerInterface {
     }
 
     public function setParams(array $params): void {
+        $this->inChannels = $params['in_channels'];
+        $this->outChannels = $params['out_channels'];
+        $this->kernelSize = $params['kernel_size'];
+        $this->stride = $params['stride'];
+        $this->padding = $params['padding'];
         $this->filters = $params['filters'];
         $this->biases = $params['biases'];
     }
 
     public function getOutputShape(array $inputShape): array {
         // inputShape: [batch, in_channels, height, width]
+        if (count($inputShape) !== 4 || $inputShape[1] !== $this->inChannels
+            || min($inputShape[2], $inputShape[3]) + 2 * $this->padding < $this->kernelSize) {
+            throw new \InvalidArgumentException('Conv2D expects [batch, channels, height, width] and a kernel that fits.');
+        }
         $inHeight = $inputShape[2];
         $inWidth = $inputShape[3];
 

@@ -31,6 +31,9 @@ class BatchNormalization implements LayerInterface {
     private array $dBeta;
 
     public function __construct(int $numFeatures, float $momentum = 0.9) {
+        if ($numFeatures < 1 || !is_finite($momentum) || $momentum < 0 || $momentum >= 1) {
+            throw new \InvalidArgumentException('Invalid batch normalization configuration.');
+        }
         $this->numFeatures = $numFeatures;
         $this->momentum = $momentum;
 
@@ -66,6 +69,9 @@ class BatchNormalization implements LayerInterface {
             }
             for ($j = 0; $j < $this->numFeatures; $j++) {
                 $var[$j] /= $batchSize;
+                if (!is_finite($mean[$j]) || !is_finite($var[$j])) {
+                    throw new \RuntimeException('Batch normalization statistics overflow.');
+                }
             }
 
             $this->mean = $mean;
@@ -130,30 +136,9 @@ class BatchNormalization implements LayerInterface {
             $dxNorm[] = $dxNormRow;
         }
 
-        $this->dGamma = array_map(fn($v) => $v / $batchSize, $dGamma); // Average? Or Sum?
-        // Standard BN backprop usually sums gradients for params.
-        // But if we use mean loss, we might need to average.
-        // Let's stick to sum for params as standard, but optimizer might expect average?
-        // In Dense layer we averaged dW. Let's average here too to be consistent with "batch average gradient".
-        $this->dGamma = array_map(fn($v) => $v / $batchSize, $dGamma);
-        $this->dBeta = array_map(fn($v) => $v / $batchSize, $dBeta);
-
-        // Calculate dx
+        $this->dGamma = $dGamma;
+        $this->dBeta = $dBeta;
         $dx = [];
-        for ($i = 0; $i < $batchSize; $i++) {
-            $row = [];
-            for ($j = 0; $j < $this->numFeatures; $j++) {
-                // Complex BN gradient formula
-                // dx = (1/m) * (1/std) * ( m*dxNorm - sum(dxNorm) - xNorm * sum(dxNorm * xNorm) )
-
-                // We need sums over batch for each feature
-                // Let's precalculate sums
-                // This is inefficient inside the loop.
-                // Let's move out.
-                $row[$j] = 0; // Placeholder
-            }
-            $dx[] = $row;
-        }
 
         // Precalc sums
         $sumDxNorm = array_fill(0, $this->numFeatures, 0.0);
@@ -181,14 +166,6 @@ class BatchNormalization implements LayerInterface {
     }
 
     public function updateParams(OptimizerInterface $optimizer, int $layerIndex): void {
-        // We need to adapt Optimizer to handle 1D arrays (gamma/beta) if it expects 2D weights.
-        // The current OptimizerInterface::update takes &$weights (2D), &$biases (1D).
-        // We can treat Gamma as Biases-like (1D) and Beta as Biases-like (1D).
-        // But the signature is fixed: update(..., weights, biases, ...).
-        // We can pass Gamma as "Biases" and Beta as... wait.
-        // We might need a custom update for BN or trick the optimizer.
-        // Or pass Gamma as a 1-row matrix for weights?
-
         $gammaMatrix = [$this->gamma]; // 1 x features
         $dGammaMatrix = [$this->dGamma];
 
@@ -200,6 +177,8 @@ class BatchNormalization implements LayerInterface {
 
     public function getParams(): array {
         return [
+            'num_features' => $this->numFeatures,
+            'momentum' => $this->momentum,
             'gamma' => $this->gamma,
             'beta' => $this->beta,
             'running_mean' => $this->runningMean,
@@ -208,6 +187,8 @@ class BatchNormalization implements LayerInterface {
     }
 
     public function setParams(array $params): void {
+        $this->numFeatures = $params['num_features'] ?? count($params['gamma']);
+        $this->momentum = $params['momentum'] ?? 0.9;
         $this->gamma = $params['gamma'];
         $this->beta = $params['beta'];
         $this->runningMean = $params['running_mean'];
@@ -215,6 +196,9 @@ class BatchNormalization implements LayerInterface {
     }
 
     public function getOutputShape(array $inputShape): array {
+        if (count($inputShape) !== 2 || $inputShape[1] !== $this->numFeatures) {
+            throw new \InvalidArgumentException("BatchNormalization expects {$this->numFeatures} features.");
+        }
         return $inputShape;
     }
 }

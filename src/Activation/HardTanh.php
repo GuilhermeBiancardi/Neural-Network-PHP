@@ -8,6 +8,9 @@ class HardTanh implements ActivationInterface {
     private float $maxVal;
 
     public function __construct(float $minVal = -1.0, float $maxVal = 1.0) {
+        if (!is_finite($minVal) || !is_finite($maxVal) || $minVal >= $maxVal) {
+            throw new \InvalidArgumentException('HardTanh requires finite min < max.');
+        }
         $this->minVal = $minVal;
         $this->maxVal = $maxVal;
     }
@@ -40,6 +43,10 @@ class HardTanh implements ActivationInterface {
             $output[] = $newRow;
         }
         return $output;
+    }
+
+    public function getConfig(): array {
+        return [$this->minVal, $this->maxVal];
     }
 
     public function getName(): string {

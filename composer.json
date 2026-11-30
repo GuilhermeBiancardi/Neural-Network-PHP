@@ -1,6 +1,6 @@
 {
   "name": "neural-network/php",
-  "description": "A powerful Neural Network library for PHP with GPU acceleration support",
+  "description": "Neural network library for PHP with optional native matrix backends",
   "type": "library",
   "keywords": [
     "neural-network",
@@ -13,10 +13,10 @@
   ],
   "license": "MIT",
   "require": {
-    "php": ">=8.1"
+    "php": ">=8.4"
   },
   "suggest": {
-    "rindow/rindow-math-matrix": "For GPU acceleration with OpenCL (20-50x faster for large matrices)",
+    "rindow/rindow-math-matrix": "Optional matrix multiplication on CPU or OpenCL GPU",
     "rindow/rindow-math-matrix-matlibffi": "FFI drivers for OpenBLAS, CLBlast and OpenCL - required for GPU support"
   },
   "autoload": {
@@ -33,7 +33,7 @@
     }
   },
   "scripts": {
-    "test": "echo 'No tests configured yet'",
+    "test": "phpunit",
     "benchmark": "php examples/benchmark_gpu.php"
   },
   "config": {
@@ -41,5 +41,8 @@
     "sort-packages": true
   },
   "minimum-stability": "stable",
-  "prefer-stable": true
+  "prefer-stable": true,
+  "require-dev": {
+    "phpunit/phpunit": "^13.0"
+  }
 }

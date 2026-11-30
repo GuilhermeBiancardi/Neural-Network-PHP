@@ -1,53 +1,45 @@
 <?php
-declare (strict_types = 1);
+declare(strict_types=1);
 
 namespace NeuralNetwork\Data;
 
+use Random\Randomizer;
+
 class DataLoader {
-    private array $inputs;
-    private array $targets;
-    private int $batchSize;
-    private bool $shuffle;
     private array $indices;
 
-    public function __construct(array $inputs, array $targets, int $batchSize = 32, bool $shuffle = true) {
-        if (count($inputs) !== count($targets)) {
-            throw new \InvalidArgumentException("Inputs and targets must have the same length.");
+    public function __construct(
+        private readonly array $inputs,
+        private readonly array $targets,
+        private readonly int $batchSize = 32,
+        private readonly bool $shuffle = true
+    ) {
+        if (!array_is_list($inputs) || !array_is_list($targets) || count($inputs) !== count($targets) || $batchSize < 1) {
+            throw new \InvalidArgumentException('Provide equally sized input and target lists and a positive batch size.');
         }
-        $this->inputs = $inputs;
-        $this->targets = $targets;
-        $this->batchSize = $batchSize;
-        $this->shuffle = $shuffle;
-        $this->indices = range(0, count($inputs) - 1);
-
-        if ($this->shuffle) {
-            shuffle($this->indices);
-        }
+        $this->indices = array_keys($inputs);
+        $this->shuffle();
     }
 
-    public function getIterator(): \Generator {
-        $numSamples = count($this->inputs);
-
-        for ($start = 0; $start < $numSamples; $start += $this->batchSize) {
-            $batchIndices = array_slice($this->indices, $start, $this->batchSize);
-
-            $batchInputs = [];
-            $batchTargets = [];
-            foreach ($batchIndices as $idx) {
-                $batchInputs[] = $this->inputs[$idx];
-                $batchTargets[] = $this->targets[$idx];
+    public function getIterator(?Randomizer $random = null, bool $reshuffle = false): \Generator {
+        $indices = $this->indices;
+        if ($reshuffle) {
+            if ($random === null) {
+                shuffle($indices);
+            } else {
+                $indices = $random->shuffleArray($indices);
             }
-
-            yield [$batchInputs, $batchTargets];
         }
 
-        // Reshuffle for next epoch if needed (caller should create new iterator or we reset)
-        // Generators cannot be rewound easily if we want to reshuffle.
-        // Usually DataLoader is re-instantiated or we have a reset method.
-        // But PHP generators are one-time use.
-        // So the user should call getIterator() again?
-        // If we want to reshuffle, we should do it at the start of getIterator if we could.
-        // But constructor did it.
+        for ($start = 0; $start < count($indices); $start += $this->batchSize) {
+            $batchInputs = [];
+            $batchTargets = [];
+            foreach (array_slice($indices, $start, $this->batchSize) as $index) {
+                $batchInputs[] = $this->inputs[$index];
+                $batchTargets[] = $this->targets[$index];
+            }
+            yield [$batchInputs, $batchTargets];
+        }
     }
 
     public function shuffle(): void {

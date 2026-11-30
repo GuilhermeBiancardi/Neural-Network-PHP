@@ -21,6 +21,7 @@ $info = Matrix::getBackendInfo();
 echo "Backend Information:\n";
 echo "  Active Backend: " . $info['backend'] . "\n";
 echo "  Description: " . $info['description'] . "\n";
+echo "  GPU Available: " . ($info['gpu_available'] ? 'Yes' : 'No') . "\n";
 echo "  GPU Enabled: " . ($info['gpu_enabled'] ? 'Yes' : 'No') . "\n";
 echo "  Rindow Available: " . ($info['rindow_available'] ? 'Yes' : 'No') . "\n";
 echo "  Tensor Available: " . ($info['tensor_available'] ? 'Yes' : 'No') . "\n";
@@ -71,12 +72,25 @@ if (Matrix::isRindowAvailable()) {
     $backends[] = 'rindow';
 }
 
+if (Matrix::isGpuAvailable()) {
+    $backends[] = 'opencl';
+}
+$expectedProduct = [[30, 36, 42], [66, 81, 96], [102, 126, 150]];
+
 foreach ($backends as $backend) {
     Matrix::setPreferredBackend($backend);
 
     $start = microtime(true);
     $result = Matrix::multiply($testMatrix, $testMatrix);
     $end = microtime(true);
+
+    foreach ($expectedProduct as $row => $values) {
+        foreach ($values as $column => $expected) {
+            if (abs($result[$row][$column] - $expected) > 1e-5) {
+                throw new RuntimeException("Unexpected matrix product with $backend.");
+            }
+        }
+    }
 
     $time = ($end - $start) * 1000;
     echo ucfirst($backend) . " backend: " . number_format($time, 4) . " ms\n";
@@ -96,9 +110,10 @@ use NeuralNetwork\Layer\Dense;
 $inputs = [[0, 0], [0, 1], [1, 0], [1, 1]];
 $targets = [[0], [1], [1], [0]];
 
+$random = new Random\Randomizer(new Random\Engine\Mt19937(42));
 $layers = [
-    new Dense(2, 4, 'relu'),
-    new Dense(4, 1, 'sigmoid'),
+    new Dense(2, 8, 'tanh', random: $random),
+    new Dense(8, 1, 'sigmoid', random: $random),
 ];
 
 $nn = new NeuralNetwork($layers);
@@ -106,6 +121,7 @@ $nn->configure([
     'optimizer' => 'adam',
     'learning_rate' => 0.1,
     'batch_size' => 4,
+    'seed' => 42,
 ]);
 
 echo "Training XOR problem (100 epochs)...\n";
@@ -121,11 +137,13 @@ foreach ($inputs as $input) {
     $output = $nn->predict($input);
     $expected = ($input[0] XOR $input[1]) ? 1 : 0;
     $predicted = round($output[0]);
-    $status = ($predicted == $expected) ? 'Yes' : 'No';
+    if ($predicted != $expected) {
+        throw new RuntimeException('XOR training did not converge.');
+    }
 
     echo "  Input: [" . implode(', ', $input) . "] => ";
     echo "Predicted: " . number_format($output[0], 4) . " (≈" . $predicted . ") ";
-    echo "Expected: $expected $status\n";
+    echo "Expected: $expected\n";
 }
 
 echo "\n";
@@ -133,20 +151,5 @@ echo "===========================================\n";
 echo "  Verification Complete!\n";
 echo "===========================================\n\n";
 
-if (Matrix::isGpuAvailable()) {
-    echo "GPU acceleration is working!\n";
-    echo "   Your neural network will train significantly faster.\n";
-    echo "   Run 'php examples/benchmark_gpu.php' for detailed benchmarks.\n";
-} elseif (Matrix::isTensorAvailable()) {
-    echo "Tensor extension is working!\n";
-    echo "   Consider installing Rindow Math Matrix for GPU acceleration.\n";
-    echo "   See GPU_SETUP.md for instructions.\n";
-} else {
-    echo "Pure PHP implementation is working!\n";
-    echo "   For better performance, install:\n";
-    echo "   - Rindow Math Matrix (GPU acceleration)\n";
-    echo "   - Tensor extension (CPU optimization)\n";
-    echo "   See GPU_SETUP.md for instructions.\n";
-}
-
-echo "\n";
+echo "Verified backends: " . implode(', ', $backends) . "\n";
+echo "Run 'php examples/benchmark_gpu.php' to measure throughput on this machine.\n";
