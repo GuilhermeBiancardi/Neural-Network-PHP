@@ -4,7 +4,7 @@ declare (strict_types = 1);
 
 namespace NeuralNetwork\Optimizer;
 
-class SGD implements OptimizerInterface {
+class SGD implements CheckpointableOptimizer {
     private float $learningRate;
     private float $momentum;
     private float $weightDecay;

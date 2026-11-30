@@ -5,7 +5,7 @@ namespace NeuralNetwork\Optimizer;
 
 use InvalidArgumentException;
 
-class Adam implements OptimizerInterface {
+class Adam implements CheckpointableOptimizer {
     private array $state = [];
 
     public function __construct(

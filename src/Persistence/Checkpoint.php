@@ -8,7 +8,7 @@ use NeuralNetwork\Activation\{ELU, Gelu, HardSigmoid, HardSwish, HardTanh, Leaky
 use NeuralNetwork\Helper\TensorShape;
 use NeuralNetwork\Layer\{BatchNormalization, Conv2D, Dense, Dropout, Flatten, LayerInterface};
 use NeuralNetwork\Loss\{CrossEntropy, LossFunctionInterface, MSE};
-use NeuralNetwork\Optimizer\{Adam, AdamW, OptimizerInterface, RMSProp, SGD};
+use NeuralNetwork\Optimizer\{Adam, AdamW, CheckpointableOptimizer, RMSProp, SGD};
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 use RuntimeException;
@@ -36,7 +36,7 @@ final class Checkpoint {
     ];
 
     public static function save(
-        string $path, array $layers, OptimizerInterface $optimizer, LossFunctionInterface $loss,
+        string $path, array $layers, CheckpointableOptimizer $optimizer, LossFunctionInterface $loss,
         int $batchSize, ?int $seed, int $epoch
     ): void {
         $encodedLayers = [];
@@ -188,7 +188,7 @@ final class Checkpoint {
         return [$layer, $shape];
     }
 
-    private static function decodeOptimizer(array $record, array $shapes): OptimizerInterface {
+    private static function decodeOptimizer(array $record, array $shapes): CheckpointableOptimizer {
         $type = $record['type'] ?? '';
         $class = self::OPTIMIZERS[$type] ?? null;
         if ($class === null) {

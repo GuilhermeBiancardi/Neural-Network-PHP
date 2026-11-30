@@ -28,7 +28,7 @@ use NeuralNetwork\Loss\MSE;
 use NeuralNetwork\Optimizer\Adam;
 use NeuralNetwork\Optimizer\AdamW;
 use NeuralNetwork\Optimizer\CheckedOptimizer;
-use NeuralNetwork\Optimizer\OptimizerInterface;
+use NeuralNetwork\Optimizer\CheckpointableOptimizer;
 use NeuralNetwork\Optimizer\RMSProp;
 use NeuralNetwork\Optimizer\SGD;
 use NeuralNetwork\Persistence\Checkpoint;
@@ -38,7 +38,7 @@ use Random\Randomizer;
 class NeuralNetwork {
     /** @var list<LayerInterface> */
     private array $layers;
-    private OptimizerInterface $optimizer;
+    private CheckpointableOptimizer $optimizer;
     private LossFunctionInterface $lossFunction;
     private int $batchSize = 32;
     private ?int $seed = null;

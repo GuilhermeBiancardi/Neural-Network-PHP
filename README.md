@@ -141,3 +141,14 @@ php examples/09_stock_price_forecast.php --forecast --csv=/caminho/historico.csv
 ```
 
 Nesse modo, as cinco datas reservadas no modo de avaliação também entram no treino. A saída mostra a data e o preço do último fechamento disponível e estima o fechamento do pregão seguinte a esse registro. O modo de previsão não calcula MAE, pois ainda não há um valor observado para a data estimada.
+
+### Previsão do próximo token com embeddings
+
+O [exemplo 10](examples/10_next_token_embedding.php) divide um texto curto em palavras e pontuação, associa cada token a um ID e usa os três tokens anteriores para prever o seguinte. O script treina a tabela de embeddings junto com as camadas Dense, mostra um vetor antes e depois do treino e gera uma continuação escolhendo o token mais provável a cada passo.
+
+```bash
+php examples/10_next_token_embedding.php
+php examples/10_next_token_embedding.php 'o volume do'
+```
+
+O vocabulário vem das frases do próprio exemplo e diferencia maiúsculas de minúsculas. A rede usa uma janela fixa e camadas densas. O corpus pequeno permite observar como os pares de treino e os embeddings funcionam. As probabilidades exibidas refletem o ajuste a esse corpus.

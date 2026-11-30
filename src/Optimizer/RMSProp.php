@@ -3,7 +3,7 @@ declare (strict_types = 1);
 
 namespace NeuralNetwork\Optimizer;
 
-class RMSProp implements OptimizerInterface {
+class RMSProp implements CheckpointableOptimizer {
     private float $learningRate;
     private float $beta;
     private float $epsilon;
