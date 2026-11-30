@@ -118,3 +118,26 @@ composer benchmark
 ## Exemplos
 
 Os scripts em [examples](examples/) cobrem XOR, regressão seno, classificação multiclasse, comparação de otimizadores, persistência, BatchNormalization com Dropout, regressão multivariada e ativações. A CI executa esses exemplos e os diagnósticos de backend em PHP 8.4, 8.5 e 8.6. O benchmark completo pode ser executado separadamente na máquina onde o modelo será usado.
+
+### Previsão do fechamento de uma ação
+
+O [exemplo 09](examples/09_stock_price_forecast.php) consulta cerca de um ano de cotações diárias públicas de **PETR4** na [brapi](https://brapi.dev/docs/acoes/historico), por padrão. É possível indicar outro ticker da B3. Se o ticker exigir autenticação, defina `BRAPI_TOKEN` no ambiente.
+
+```bash
+php examples/09_stock_price_forecast.php
+php examples/09_stock_price_forecast.php --ticker=VALE3
+php examples/09_stock_price_forecast.php --csv=/caminho/historico.csv
+```
+
+O CSV deve ter as colunas `date,open,high,low,close,volume`, com vírgula como separador, datas `YYYY-MM-DD` e preços com ponto decimal. A ordem das linhas pode ser crescente ou decrescente. O script descarta registros do dia corrente no horário de São Paulo para evitar usar uma cotação intradiária, mesmo quando uma barra já aparece no provedor.
+
+O modelo estima o retorno do próximo pregão a partir dos cinco anteriores, usando abertura, máxima, mínima, fechamento e volume. O treino e a normalização usam apenas dados anteriores às cinco datas reservadas. No teste, o modelo fica fixo e prevê um pregão por vez. Depois que o fechamento de um pregão reservado é conhecido, ele pode compor a entrada da previsão seguinte, sem entrar no treino. A tabela compara a estimativa com o fechamento real e mostra o erro absoluto. O MAE da rede é comparado ao de repetir o último fechamento. A avaliação usa apenas cinco pregões. O fechamento da série histórica pode ser ajustado pelo provedor. A CI verifica o modo CSV sem consultar a API.
+
+Para treinar com todo o histórico consolidado e prever o próximo fechamento, use `--forecast`:
+
+```bash
+php examples/09_stock_price_forecast.php --forecast
+php examples/09_stock_price_forecast.php --forecast --csv=/caminho/historico.csv
+```
+
+Nesse modo, as cinco datas reservadas no modo de avaliação também entram no treino. A saída mostra a data e o preço do último fechamento disponível e estima o fechamento do pregão seguinte a esse registro. O modo de previsão não calcula MAE, pois ainda não há um valor observado para a data estimada.

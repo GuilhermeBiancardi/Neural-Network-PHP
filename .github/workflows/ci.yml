@@ -31,6 +31,8 @@ jobs:
         shell: bash
         run: |
           for example in examples/0*.php examples/test_gpu.php; do
+            # The stock example is exercised offline by PHPUnit in CSV mode.
+            if [[ "$example" == examples/09_stock_price_forecast.php ]]; then continue; fi
             log=$(mktemp)
             if ! php -d error_reporting=E_ALL "$example" > "$log" 2>&1; then
               tail -100 "$log"
