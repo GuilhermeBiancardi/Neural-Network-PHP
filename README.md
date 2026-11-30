@@ -152,3 +152,16 @@ php examples/10_next_token_embedding.php 'o volume do'
 ```
 
 O vocabulário vem das frases do próprio exemplo e diferencia maiúsculas de minúsculas. A rede usa uma janela fixa e camadas densas. O corpus pequeno permite observar como os pares de treino e os embeddings funcionam. As probabilidades exibidas refletem o ajuste a esse corpus.
+
+### Classificação de imagens com Fashion MNIST
+
+O [exemplo 11](examples/11_fashion_mnist.php) adapta o [tutorial de classificação do TensorFlow](https://www.tensorflow.org/tutorials/keras/classification?hl=pt-br) para o framework em PHP. Ele baixa os arquivos oficiais do [Fashion MNIST](https://github.com/zalandoresearch/fashion-mnist), normaliza os pixels das imagens de 28 × 28 para o intervalo de 0 a 1 e treina uma rede `Flatten → Dense (ReLU) → Dense (Softmax)` para classificar dez tipos de roupa.
+
+```bash
+php examples/11_fashion_mnist.php
+php examples/11_fashion_mnist.php --train-limit=5000 --test-limit=1000 --epochs=10 --hidden=64
+```
+
+A primeira execução baixa cerca de 31 MB e guarda os quatro arquivos em `examples/data/fashion-mnist/`. As seguintes reaproveitam os arquivos verificados. Use `--data-dir=/caminho/para/fashion-mnist` para apontar para os arquivos oficiais já baixados. É necessário ter a extensão PHP `zlib`.
+
+Por padrão, o exemplo treina com as primeiras 1.200 imagens da divisão oficial de treino por cinco épocas e avalia nas primeiras 400 da divisão oficial de teste. A saída mostra a perda por época, o tempo de treino, a acurácia total, os acertos por classe e algumas previsões. Aumentar `--train-limit` e `--hidden` aumenta o custo do treino. As imagens de treino ficam em memória.

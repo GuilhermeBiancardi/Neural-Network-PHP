@@ -1,3 +1,5 @@
 /vendor/
 /.phpunit.cache/
 /examples/xor_model.dat
+
+/examples/data/fashion-mnist/
