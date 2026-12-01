@@ -88,7 +88,7 @@ if ($id === 9) {
     }
     $command[] = $prompt;
 } elseif ($id === 11) {
-    foreach (['train-limit' => [1200, 5000], 'test-limit' => [400, 1000], 'epochs' => [5, 10], 'hidden' => [24, 64]] as $name => [$default, $max]) {
+    foreach (['train-limit' => [1200, 5000], 'test-limit' => [400, 1000], 'epochs' => [5, 10], 'hidden' => [24, 64], 'preview-every' => [1, 10]] as $name => [$default, $max]) {
         $value = $options[$name] ?? $default;
         if (!is_int($value) || $value < 1 || $value > $max) {
             abortRequest(400, "Valor inválido para $name.");
@@ -99,11 +99,15 @@ if ($id === 9) {
 } elseif ($id === 12) {
     $episodes = $options['episodes'] ?? 400;
     $seed = $options['seed'] ?? 42;
+    $interval = $options['preview-every'] ?? 10;
+    if (!is_int($interval) || $interval < 1 || $interval > 800) {
+        abortRequest(400, 'Intervalo de atualização inválido.');
+    }
     if (!is_int($episodes) || $episodes < 1 || $episodes > 800
         || !is_int($seed) || $seed < 0 || $seed > 2147483647) {
         abortRequest(400, 'Quantidade de episódios ou semente inválida.');
     }
-    array_push($command, "--episodes=$episodes", "--seed=$seed", '--json');
+    array_push($command, "--episodes=$episodes", "--seed=$seed", "--preview-every=$interval", '--json');
 }
 
 if (!function_exists('proc_open')) {

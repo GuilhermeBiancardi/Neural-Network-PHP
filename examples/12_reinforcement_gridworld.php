@@ -163,9 +163,9 @@ function printGridPath(array $episode): void {
 }
 
 function runGridWorld(): void {
-    $options = getopt('', ['episodes:', 'seed:', 'json', 'help'], $argumentIndex);
+    $options = getopt('', ['episodes:', 'seed:', 'preview-every:', 'json', 'help'], $argumentIndex);
     if (isset($options['help'])) {
-        echo "Uso: php examples/12_reinforcement_gridworld.php [--episodes=" . GridWorld::DEFAULT_EPISODES . "] [--seed=42] [--json]\n";
+        echo "Uso: php examples/12_reinforcement_gridworld.php [--episodes=" . GridWorld::DEFAULT_EPISODES . "] [--seed=42] [--preview-every=10] [--json]\n";
         return;
     }
     if ($argumentIndex !== $_SERVER['argc'] || array_filter($options, 'is_array') !== []) {
@@ -174,6 +174,11 @@ function runGridWorld(): void {
     $episodes = filter_var($options['episodes'] ?? GridWorld::DEFAULT_EPISODES, FILTER_VALIDATE_INT,
         ['options' => ['min_range' => 1, 'max_range' => GridWorld::MAX_EPISODES]]);
     $seed = filter_var($options['seed'] ?? 42, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 2147483647]]);
+    $previewEvery = filter_var($options['preview-every'] ?? 10, FILTER_VALIDATE_INT,
+        ['options' => ['min_range' => 1, 'max_range' => GridWorld::MAX_EPISODES]]);
+    if ($previewEvery === false) {
+        throw new InvalidArgumentException('Intervalo de atualização inválido.');
+    }
     if ($episodes === false || $seed === false) {
         throw new InvalidArgumentException('Use 1 a ' . GridWorld::MAX_EPISODES . ' episódios e uma semente inteira não negativa de até 2147483647.');
     }
@@ -184,6 +189,8 @@ function runGridWorld(): void {
     $agent = new GridAgent($random, $seed);
     $history = [];
     $transitions = 0;
+    $trainedPolicy = fn(int $state) => $agent->act($state);
+    $published = 0;
     $starts = $world->startingStates();
     printf("Labirinto %d×%d | %d episódios | semente %d\n", GridWorld::WIDTH, count(GridWorld::MAP), $episodes, $seed);
 
@@ -207,14 +214,22 @@ function runGridWorld(): void {
         }
         $steps = min($step, GridWorld::MAX_STEPS);
         $history[] = ['reward' => $totalReward, 'steps' => $steps];
-        if (($episode + 1) % 10 === 0 || $episode + 1 === $episodes) {
+        $completed = $episode + 1;
+        if ($completed % $previewEvery === 0 || $completed === $episodes) {
             $recent = array_slice($history, -10);
             printf("Episódio %d | recompensa média (últimos %d): %.3f | exploração: %.0f%%\n",
-                $episode + 1, count($recent), array_sum(array_column($recent, 'reward')) / count($recent), $epsilon * 100);
+                $completed, count($recent), array_sum(array_column($recent, 'reward')) / count($recent), $epsilon * 100);
+            if (isset($options['json'])) {
+                echo '@grid-progress ' . json_encode([
+                    'episode' => $completed, 'total' => $episodes, 'map' => GridWorld::MAP,
+                    'path' => evaluateGridEpisode($world, GridWorld::START, $trainedPolicy),
+                    'history' => array_slice($history, $published),
+                ], JSON_THROW_ON_ERROR) . PHP_EOL;
+                $published = $completed;
+            }
         }
     }
 
-    $trainedPolicy = fn(int $state) => $agent->act($state);
     $randomPolicy = fn() => $baselineRandom->getInt(0, count(GridWorld::ACTIONS) - 1);
     $trained = $baseline = [];
     foreach ($starts as $start) {

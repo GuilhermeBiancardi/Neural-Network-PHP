@@ -114,6 +114,39 @@ function readFashionSplit(string $directory, string $split, int $limit): Generat
     }
 }
 
+function fashionImagePreview(array $image, int $expected, array $probabilities): array {
+    $predicted = Metrics::argmax($probabilities);
+    $pixels = array_map(fn($value) => (int) round($value * 255), array_merge(...$image));
+    return [
+        'size' => IMAGE_SIDE,
+        'pixels' => base64_encode(pack('C*', ...$pixels)),
+        'expected' => FASHION_CLASSES[$expected],
+        'predicted' => FASHION_CLASSES[$predicted],
+        'correct' => $expected === $predicted,
+    ];
+}
+
+function trainFashionModel(NeuralNetwork $model, array $inputs, array $targets, int $epochs, ?int $previewEvery): void {
+    if ($previewEvery === null) {
+        $model->train($inputs, $targets, $epochs, verbose: true);
+        return;
+    }
+
+    $sample = array_slice($inputs, 0, 8);
+    $labels = array_map(Metrics::argmax(...), array_slice($targets, 0, count($sample)));
+    for ($completed = 0; $completed < $epochs; $completed += $chunk) {
+        $chunk = min($previewEvery, $epochs - $completed);
+        $model->train($inputs, $targets, $chunk, verbose: true);
+        $images = [];
+        foreach ($model->predict($sample) as $index => $prediction) {
+            $images[] = fashionImagePreview($sample[$index], $labels[$index], $prediction);
+        }
+        echo '@fashion-progress ' . json_encode([
+            'epoch' => $completed + $chunk, 'total' => $epochs, 'images' => $images,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . PHP_EOL;
+    }
+}
+
 function reportTestResults(NeuralNetwork $model, string $directory, int $testLimit, bool $preview = false): void {
     $correctByClass = $totalByClass = array_fill(0, count(FASHION_CLASSES), 0);
     $examples = [];
@@ -135,14 +168,8 @@ function reportTestResults(NeuralNetwork $model, string $directory, int $testLim
             if (count($examples) < 8) {
                 $examples[] = [$expected, $predicted, $probabilities[$predicted]];
                 if ($preview) {
-                    $pixels = array_map(fn($value) => (int) round($value * 255), array_merge(...$inputs[$row]));
-                    echo '@image ' . json_encode([
-                        'size' => IMAGE_SIDE,
-                        'pixels' => base64_encode(pack('C*', ...$pixels)),
-                        'expected' => FASHION_CLASSES[$expected],
-                        'predicted' => FASHION_CLASSES[$predicted],
-                        'correct' => $expected === $predicted,
-                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . PHP_EOL;
+                    echo '@image ' . json_encode(fashionImagePreview($inputs[$row], $expected, $probabilities),
+                        JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . PHP_EOL;
                 }
             }
         }
@@ -164,10 +191,10 @@ function reportTestResults(NeuralNetwork $model, string $directory, int $testLim
 }
 
 function runFashionMnist(): void {
-    $options = getopt('', ['data-dir:', 'train-limit:', 'test-limit:', 'epochs:', 'hidden:', 'preview', 'help'], $argumentIndex);
+    $options = getopt('', ['data-dir:', 'train-limit:', 'test-limit:', 'epochs:', 'hidden:', 'preview', 'preview-every:', 'help'], $argumentIndex);
     if (isset($options['help'])) {
         echo "Uso: php examples/11_fashion_mnist.php [--data-dir=DIR] [--train-limit=1200]\n"
-            . "      [--test-limit=400] [--epochs=5] [--hidden=24]\n";
+            . "      [--test-limit=400] [--epochs=5] [--hidden=24] [--preview] [--preview-every=1]\n";
         return;
     }
     if ($argumentIndex !== $_SERVER['argc'] || array_filter($options, 'is_array') !== []) {
@@ -177,6 +204,8 @@ function runFashionMnist(): void {
     $testLimit = readIntegerOption($options, 'test-limit', 400, 10000);
     $epochs = readIntegerOption($options, 'epochs', 5, PHP_INT_MAX);
     $hidden = readIntegerOption($options, 'hidden', 24, PHP_INT_MAX);
+    $previewEvery = isset($options['preview']) || isset($options['preview-every'])
+        ? readIntegerOption($options, 'preview-every', 1, PHP_INT_MAX) : null;
     $directory = $options['data-dir'] ?? __DIR__ . '/data/fashion-mnist';
     if (!extension_loaded('zlib')) {
         throw new RuntimeException('O exemplo precisa da extensão zlib para ler os arquivos .gz.');
@@ -205,10 +234,10 @@ function runFashionMnist(): void {
     printf("Fashion MNIST | Treino: %d imagens | Teste: %d imagens | Dense: %d neurônios\n",
         $trainLimit, $testLimit, $hidden);
     $started = hrtime(true);
-    $model->train($inputs, $targets, $epochs, verbose: true);
+    trainFashionModel($model, $inputs, $targets, $epochs, $previewEvery);
     printf("Tempo de treino: %.2f s\n", (hrtime(true) - $started) / 1e9);
 
-    reportTestResults($model, $directory, $testLimit, isset($options['preview']));
+    reportTestResults($model, $directory, $testLimit, $previewEvery !== null);
 }
 
 try {

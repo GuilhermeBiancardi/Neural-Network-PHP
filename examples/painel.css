@@ -112,3 +112,4 @@ th { color: var(--muted); }
 .grid-tile.agent { background: var(--green-dark); color: white; box-shadow: inset 0 0 0 3px #93d5ae; }
 .grid-tile.agent:empty::before { content: '●'; }
 .gridworld-status { margin-bottom: 9px; }
+.image-card.incorrect { background: #f9e9e6; }

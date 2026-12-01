@@ -81,12 +81,13 @@ function selectExample(id) {
   if (id === 10) field('Contexto', 'prompt', {type: 'text', value: 'o gato dormiu', required: true, maxLength: 150});
   if (id === 11) {
     for (const [label, key, value, max] of [
-      ['Treino', 'train-limit', 1200, 5000], ['Teste', 'test-limit', 400, 1000], ['Épocas', 'epochs', 5, 10], ['Neurônios', 'hidden', 24, 64],
+      ['Treino', 'train-limit', 1200, 5000], ['Teste', 'test-limit', 400, 1000], ['Épocas', 'epochs', 5, 10], ['Neurônios', 'hidden', 24, 64], ['Atualizar a cada (épocas)', 'preview-every', 1, 10],
     ]) field(label, key, {type: 'number', required: true, min: 1, max, value});
   }
   if (id === 12) {
     field('Episódios', 'episodes', {type: 'number', required: true, min: 1, max: 800, value: 400});
     field('Semente', 'seed', {type: 'number', required: true, min: 0, max: 2147483647, value: 42});
+    field('Atualizar a cada (episódios)', 'preview-every', {type: 'number', required: true, min: 1, max: 800, value: 10});
   }
   showRun();
 }
@@ -206,13 +207,14 @@ function chart(container, title, series, axisLabel) {
 
 let chartObservers = [];
 
-function showImages(container, images) {
+function showImages(container, images, title = 'Imagens do conjunto de teste') {
   if (!images.length) return;
-  const box = section(container, 'Imagens do conjunto de teste');
+  const box = section(container, title);
   const grid = element('div', undefined, 'image-grid');
   for (const image of images) {
     if (image.size !== 28) continue;
     const card = element('div', undefined, 'image-card');
+    card.classList.toggle('incorrect', !image.correct);
     const canvas = element('canvas');
     canvas.width = canvas.height = image.size;
     canvas.setAttribute('role', 'img');
@@ -231,8 +233,8 @@ function showImages(container, images) {
   box.append(grid);
 }
 
-function showGridWorld(container, grid) {
-  const box = section(container, 'Percurso a partir da entrada');
+function showGridWorld(container, grid, isFinal) {
+  const box = section(container, isFinal ? 'Percurso a partir da entrada' : 'Prévia do percurso sem exploração');
   const board = element('div', undefined, 'gridworld');
   board.setAttribute('role', 'img');
   const columns = grid.map[0].length;
@@ -284,7 +286,8 @@ function showGridWorld(container, grid) {
   path.forEach(state => trail.add(state));
   paint(path.length - 1);
   describe();
-  box.append(board, status, play);
+  box.append(board, status);
+  if (isFinal) box.append(play);
 }
 
 function movingAverage(values, width) {
@@ -420,23 +423,38 @@ function renderResults(run) {
     case 11: {
       const accuracy = all.match(/Acurácia no teste oficial: ([\d.]+)% \((\d+\/\d+)\)/);
       if (accuracy) metric('Acurácia no teste', format(Number(accuracy[1]), 2) + '% · ' + accuracy[2]);
-      showImages(container, run.images);
+      if (run.images.length) {
+        showImages(container, run.images);
+      } else if (run.fashionProgress) {
+        const {epoch, total, images} = run.fashionProgress;
+        metric('Época concluída', epoch + '/' + total);
+        metric('Acertos na amostra de treino', images.filter(image => image.correct).length + '/' + images.length);
+        showImages(container, images, 'Prévia em imagens de treino');
+      }
       const classes = findRows(/^  ([\p{L}]+): (\d+)\/(\d+)$/gmu);
       bars(container, 'Acertos por classe', classes.map(([name, correct, total]) =>
         [name, total === '0' ? 0 : Number(correct) / Number(total), correct + '/' + total]), 1);
       break;
     }
     case 12: {
-      const grid = run.grid;
+      const grid = run.grid ?? run.gridProgress;
       if (!grid) break;
-      metric('Chegadas do agente', grid.trained.successes + '/' + grid.trained.total);
-      metric('Chegadas ao acaso', grid.baseline.successes + '/' + grid.baseline.total);
-      showGridWorld(container, grid);
-      table(container, 'Avaliação nos mesmos pontos de partida', ['Política', 'Chegadas', 'Recompensa média', 'Passos nos acertos'],
-        [['Treinada', grid.trained], ['Aleatória', grid.baseline]].map(([name, policy]) => [
-          name, policy.successes + '/' + policy.total, format(policy.averageReward, 3),
-          policy.averageSuccessSteps === null ? '—' : format(policy.averageSuccessSteps, 1),
-        ]));
+      const isFinal = Boolean(run.grid);
+      if (isFinal) {
+        metric('Chegadas do agente', grid.trained.successes + '/' + grid.trained.total);
+        metric('Chegadas ao acaso', grid.baseline.successes + '/' + grid.baseline.total);
+      } else {
+        metric('Episódio concluído', grid.episode + '/' + grid.total);
+        metric('Exploração na prévia', 'Desativada');
+      }
+      showGridWorld(container, grid, isFinal);
+      if (isFinal) {
+        table(container, 'Avaliação nos mesmos pontos de partida', ['Política', 'Chegadas', 'Recompensa média', 'Passos nos acertos'],
+          [['Treinada', grid.trained], ['Aleatória', grid.baseline]].map(([name, policy]) => [
+            name, policy.successes + '/' + policy.total, format(policy.averageReward, 3),
+            policy.averageSuccessSteps === null ? '—' : format(policy.averageSuccessSteps, 1),
+          ]));
+      }
       chart(container, 'Recompensa ao longo do treino',
         [{name: 'Média móvel de até 10 episódios', values: movingAverage(grid.history.map(row => row.reward), 10)}], 'Episódio');
       chart(container, 'Passos ao longo do treino',
@@ -490,6 +508,16 @@ function showRun() {
 function processEvent(run, event) {
   if (event.type === 'lines') {
     for (const line of event.lines) {
+      if (line.startsWith('@grid-progress ')) {
+        const update = JSON.parse(line.slice('@grid-progress '.length));
+        update.history = [...(run.gridProgress?.history ?? []), ...update.history];
+        run.gridProgress = update;
+        continue;
+      }
+      if (line.startsWith('@fashion-progress ')) {
+        run.fashionProgress = JSON.parse(line.slice('@fashion-progress '.length));
+        continue;
+      }
       if (line.startsWith('@grid ')) {
         run.grid = JSON.parse(line.slice(6));
         continue;

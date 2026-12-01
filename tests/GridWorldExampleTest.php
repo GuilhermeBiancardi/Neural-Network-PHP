@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 final class GridWorldExampleTest extends TestCase {
     public function testSeededAgentReachesGoalThroughAdjacentOpenCells(): void {
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/../examples/12_reinforcement_gridworld.php', '--json'],
+            [PHP_BINARY, __DIR__ . '/../examples/12_reinforcement_gridworld.php', '--json', '--preview-every=150'],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes
         );
@@ -20,6 +20,12 @@ final class GridWorldExampleTest extends TestCase {
         self::assertSame(0, proc_close($process), $error);
         self::assertSame(1, preg_match('/^@grid (.+)$/m', $output, $match));
         $result = json_decode($match[1], true, flags: JSON_THROW_ON_ERROR);
+
+        self::assertSame(3, preg_match_all('/^@grid-progress (.+)$/m', $output, $progress));
+        $updates = array_map(fn(string $line) => json_decode($line, true, flags: JSON_THROW_ON_ERROR), $progress[1]);
+        self::assertSame([150, 300, 400], array_column($updates, 'episode'));
+        self::assertSame($result['history'], array_merge(...array_column($updates, 'history')));
+        self::assertSame($result['path'], $updates[2]['path']);
 
         self::assertCount(400, $result['history']);
         self::assertCount(10, $result['map']);

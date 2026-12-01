@@ -189,3 +189,5 @@ php examples/12_reinforcement_gridworld.php --episodes=600 --seed=7
 ```
 
 No painel, o exemplo mostra as curvas de recompensa e passos, a comparação das duas políticas e a reprodução do percurso a partir da entrada. A avaliação usa o mesmo mapa do treinamento.
+
+No painel, **Atualizar a cada** controla a frequência das prévias. O labirinto mostra a política sem exploração a cada 10 episódios por padrão e atualiza as curvas de recompensa e passos. O Fashion MNIST mostra, por padrão, as previsões nas mesmas oito imagens de treino a cada época. As imagens e a acurácia do conjunto oficial de teste aparecem depois do treino.
