@@ -21,7 +21,7 @@ $layers = [
     new Dense(1, 64, 'relu'),
     new BatchNormalization(64),
     new Dropout(0.1), // Dropout rate of 10%
-    new Dense(64, 1, 'linear'), // assuming 'linear' is identity
+    new Dense(64, 1, 'softplus'), // O alvo desta regressão é sempre positivo.
 ];
 
 $nn = new \NeuralNetwork($layers);

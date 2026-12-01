@@ -4,11 +4,12 @@ declare(strict_types=1);
 namespace NeuralNetwork\Persistence;
 
 use InvalidArgumentException;
-use NeuralNetwork\Activation\{ELU, Gelu, HardSigmoid, HardSwish, HardTanh, LeakyRelu, Linear, Relu, Sigmoid, Softmax, Tanh};
+use NeuralNetwork\Activation\{ELU, Gelu, HardSigmoid, HardSwish, HardTanh, LeakyRelu, Linear, Mish, PReLU, Relu, Sigmoid, SiLU, Softmax, Softplus, Softsign, Tanh};
 use NeuralNetwork\Helper\TensorShape;
 use NeuralNetwork\Layer\{BatchNormalization, Conv2D, Dense, Dropout, Flatten, LayerInterface};
 use NeuralNetwork\Loss\{CrossEntropy, LossFunctionInterface, MSE};
-use NeuralNetwork\Optimizer\{Adam, AdamW, CheckpointableOptimizer, RMSProp, SGD};
+use NeuralNetwork\Optimizer\{Adagrad, Adam, AdamW, CheckpointableOptimizer, Nadam, Nesterov, RAdam, RMSProp, SGD};
+use NeuralNetwork\Scheduler\ReduceLROnPlateau;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 use RuntimeException;
@@ -28,16 +29,20 @@ final class Checkpoint {
         'elu' => ELU::class, 'gelu' => Gelu::class, 'hardsigmoid' => HardSigmoid::class,
         'hardswish' => HardSwish::class, 'hardtanh' => HardTanh::class, 'leaky-relu' => LeakyRelu::class,
         'linear' => Linear::class, 'relu' => Relu::class, 'sigmoid' => Sigmoid::class,
-        'softmax' => Softmax::class, 'tanh' => Tanh::class,
+        'prelu' => PReLU::class, 'softplus' => Softplus::class,
+        'mish' => Mish::class, 'softsign' => Softsign::class,
+        'silu' => SiLU::class, 'softmax' => Softmax::class, 'tanh' => Tanh::class,
     ];
 
     private const OPTIMIZERS = [
         'sgd' => SGD::class, 'adam' => Adam::class, 'adamw' => AdamW::class, 'rmsprop' => RMSProp::class,
+        'nesterov' => Nesterov::class, 'adagrad' => Adagrad::class,
+        'nadam' => Nadam::class, 'radam' => RAdam::class,
     ];
 
     public static function save(
         string $path, array $layers, CheckpointableOptimizer $optimizer, LossFunctionInterface $loss,
-        int $batchSize, ?int $seed, int $epoch
+        int $batchSize, ?int $seed, int $epoch, ?ReduceLROnPlateau $scheduler = null
     ): void {
         $encodedLayers = [];
         foreach ($layers as $layer) {
@@ -65,6 +70,7 @@ final class Checkpoint {
             'batch_size' => $batchSize,
             'seed' => $seed,
             'epoch' => $epoch,
+            'scheduler' => $scheduler?->toArray(),
         ];
         $json = json_encode($model, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION, 64);
         if (strlen($json) > self::MAX_BYTES) {
@@ -122,7 +128,8 @@ final class Checkpoint {
                 'crossentropy' => new CrossEntropy(true),
                 default => throw new InvalidArgumentException('Unknown checkpoint loss.'),
             };
-            return [$layers, $optimizer, $loss, $batchSize, $seed, $epoch];
+            $scheduler = isset($data['scheduler']) ? ReduceLROnPlateau::fromArray($data['scheduler']) : null;
+            return [$layers, $optimizer, $loss, $batchSize, $seed, $epoch, $scheduler];
         } catch (\JsonException | InvalidArgumentException | \TypeError $exception) {
             throw new RuntimeException('Invalid checkpoint: ' . $exception->getMessage(), 0, $exception);
         }
@@ -145,14 +152,19 @@ final class Checkpoint {
                     throw new InvalidArgumentException('Unknown activation.');
                 }
                 $options = self::numbers($params['activation_options'] ?? [], match ($activation) {
-                    'elu', 'leaky-relu' => 1,
+                    'elu', 'leaky-relu', 'prelu' => 1,
                     'hardtanh' => 2,
                     default => 0,
                 });
                 $params['activation'] = $class;
                 $params['activation_options'] = $options;
                 $layer = new Dense($in, $out, new $class(...$options), random: $random);
-                $shape = [[$out, $in], [$out]];
+                $optimizedBiases = $out;
+                if ($activation === 'prelu') {
+                    self::requireShape($params, 'activation_slopes', [$out]);
+                    $optimizedBiases += $out;
+                }
+                $shape = [[$out, $in], [$optimizedBiases]];
                 break;
             case 'conv2d':
                 $in = self::integer($params, 'in_channels', 1);
@@ -195,7 +207,7 @@ final class Checkpoint {
             throw new InvalidArgumentException('Unknown checkpoint optimizer.');
         }
         $config = self::numbers($record['config'] ?? [], match ($type) {
-            'sgd' => 4, 'adam' => 5, 'adamw' => 6, 'rmsprop' => 3,
+            'sgd', 'nesterov' => 4, 'adam', 'radam' => 5, 'adamw', 'nadam' => 6, 'rmsprop' => 3, 'adagrad' => 2,
         });
         $optimizer = new $class(...$config);
         $state = $record['state'] ?? null;
@@ -209,12 +221,28 @@ final class Checkpoint {
             [$weights, $biases] = $shapes[$index];
             if ($optimizer instanceof Adam) {
                 self::integer($entry, 'step', 1);
+                if ($optimizer instanceof Nadam) {
+                    $product = self::number($entry['mu_product'] ?? null);
+                    if ($product < 0.0 || $product >= 1.0) {
+                        throw new InvalidArgumentException('Invalid Nadam momentum product.');
+                    }
+                }
                 self::requireShape($entry, 'weights', [...$weights, 2]);
                 self::requireShape($entry, 'biases', [...$biases, 2]);
                 foreach ($entry['weights'] as $row) {
                     self::validateMoments($row);
                 }
                 self::validateMoments($entry['biases']);
+            } elseif ($optimizer instanceof Nesterov || $optimizer instanceof Adagrad) {
+                self::requireShape($entry, 'weights', $weights);
+                self::requireShape($entry, 'biases', $biases);
+                if ($optimizer instanceof Adagrad) {
+                    foreach ([...$entry['weights'], $entry['biases']] as $row) {
+                        if (min($row) < 0) {
+                            throw new InvalidArgumentException('Invalid Adagrad accumulator.');
+                        }
+                    }
+                }
             } elseif (TensorShape::of($entry, 'Optimizer state') !== $weights) {
                 throw new InvalidArgumentException('Invalid optimizer state shape.');
             } elseif ($optimizer instanceof RMSProp) {

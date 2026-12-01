@@ -99,9 +99,14 @@ function runExample(array $arguments): void {
     $vocabulary = array_values(array_unique(array_merge(...$contexts)));
     $tokenIds = array_flip($vocabulary);
 
-    $prompt = $arguments[1] ?? 'o gato dormiu';
+    $options = getopt('', ['optimizer:'], $argumentIndex);
+    $optimizer = $options['optimizer'] ?? 'adam';
+    if (!in_array($optimizer, ['adam', 'adagrad'], true)) {
+        throw new InvalidArgumentException('Use --optimizer=adam ou --optimizer=adagrad antes do contexto.');
+    }
+    $prompt = $arguments[$argumentIndex] ?? 'o gato dormiu';
     $promptTokens = array_slice(tokenize($prompt), -$window);
-    if (count($arguments) > 2 || count($promptTokens) !== $window) {
+    if (count($arguments) > $argumentIndex + 1 || count($promptTokens) !== $window) {
         throw new InvalidArgumentException('Passe um contexto entre aspas com pelo menos três tokens.');
     }
     $context = [];
@@ -129,7 +134,7 @@ function runExample(array $arguments): void {
         new Dense(24, count($vocabulary), 'softmax', random: $random),
     ]);
     $model->configure([
-        'optimizer' => 'adam',
+        'optimizer' => $optimizer,
         'learning_rate' => 0.015,
         'loss' => 'crossentropy',
         'batch_size' => 8,
@@ -142,7 +147,7 @@ function runExample(array $arguments): void {
     $probabilities = $model->predict($context);
     arsort($probabilities);
 
-    printf("Vocabulário: %d tokens | Treino: %d pares de contexto e próximo token\n", count($vocabulary), count($inputs));
+    printf("Vocabulário: %d tokens | Treino: %d pares de contexto e próximo token | Otimizador: %s\n", count($vocabulary), count($inputs), $optimizer);
     printf("Contexto: %s → IDs %s\n", implode(' ', $promptTokens), implode(', ', $context));
     $formatVector = fn(array $vector) => implode(', ', array_map(fn(float $value) => sprintf('%+.3f', $value), $vector));
     printf("Vetor de «%s» antes:  [%s]\n", $promptTokens[0], $formatVector($before));

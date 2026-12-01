@@ -25,13 +25,18 @@ use NeuralNetwork\Layer\LayerInterface;
 use NeuralNetwork\Loss\CrossEntropy;
 use NeuralNetwork\Loss\LossFunctionInterface;
 use NeuralNetwork\Loss\MSE;
+use NeuralNetwork\Optimizer\Adagrad;
 use NeuralNetwork\Optimizer\Adam;
 use NeuralNetwork\Optimizer\AdamW;
 use NeuralNetwork\Optimizer\CheckedOptimizer;
 use NeuralNetwork\Optimizer\CheckpointableOptimizer;
+use NeuralNetwork\Optimizer\Nadam;
+use NeuralNetwork\Optimizer\Nesterov;
+use NeuralNetwork\Optimizer\RAdam;
 use NeuralNetwork\Optimizer\RMSProp;
 use NeuralNetwork\Optimizer\SGD;
 use NeuralNetwork\Persistence\Checkpoint;
+use NeuralNetwork\Scheduler\ReduceLROnPlateau;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 
@@ -43,6 +48,7 @@ class NeuralNetwork {
     private int $batchSize = 32;
     private ?int $seed = null;
     private int $completedEpochs = 0;
+    private ?ReduceLROnPlateau $scheduler = null;
 
     /** @param list<LayerInterface> $layers */
     public function __construct(array $layers, float $learningRate = 0.01) {
@@ -63,7 +69,7 @@ class NeuralNetwork {
     }
 
     public function configure(array $options): void {
-        $allowed = ['optimizer', 'learning_rate', 'momentum', 'weight_decay', 'gradient_clip', 'batch_size', 'loss', 'seed'];
+        $allowed = ['optimizer', 'learning_rate', 'momentum', 'weight_decay', 'gradient_clip', 'batch_size', 'loss', 'seed', 'scheduler'];
         if (array_diff(array_keys($options), $allowed) !== []) {
             throw new InvalidArgumentException('Unknown training option.');
         }
@@ -82,12 +88,25 @@ class NeuralNetwork {
             $this->validateOutputLayer($loss);
         }
 
+        $scheduler = $this->scheduler;
+        if (array_key_exists('scheduler', $options)) {
+            $scheduler = $options['scheduler'];
+            if ($scheduler !== null && !$scheduler instanceof ReduceLROnPlateau) {
+                throw new InvalidArgumentException('Scheduler must be ReduceLROnPlateau or null.');
+            }
+            $scheduler = $scheduler === null ? null : clone $scheduler;
+        }
+
         $optimizer = $this->optimizer;
         if (array_intersect(array_keys($options), ['optimizer', 'learning_rate', 'momentum', 'weight_decay', 'gradient_clip']) !== []) {
             $name = $options['optimizer'] ?? match (get_class($optimizer)) {
+                Adagrad::class => 'adagrad',
                 Adam::class => 'adam',
                 AdamW::class => 'adamw',
+                Nadam::class => 'nadam',
+                RAdam::class => 'radam',
                 RMSProp::class => 'rmsprop',
+                Nesterov::class => 'nesterov',
                 default => 'sgd',
             };
             if (!is_string($name)) {
@@ -95,10 +114,10 @@ class NeuralNetwork {
             }
             $name = strtolower($name);
             $supported = match ($name) {
-                'sgd' => ['momentum', 'weight_decay', 'gradient_clip'],
-                'adam' => ['gradient_clip'],
+                'sgd', 'nesterov' => ['momentum', 'weight_decay', 'gradient_clip'],
+                'adam', 'nadam', 'radam' => ['gradient_clip'],
                 'adamw' => ['weight_decay', 'gradient_clip'],
-                'rmsprop' => [],
+                'rmsprop', 'adagrad' => [],
                 default => throw new InvalidArgumentException("Unknown optimizer: $name."),
             };
             foreach (['momentum', 'weight_decay', 'gradient_clip', 'learning_rate'] as $key) {
@@ -114,21 +133,33 @@ class NeuralNetwork {
             }
 
             $config = array_key_exists('optimizer', $options) ? [] : $optimizer->getConfig();
-            $rate = $options['learning_rate'] ?? $config[0] ?? ($name === 'sgd' ? 0.01 : 0.001);
+            $rate = $options['learning_rate'] ?? $config[0] ?? (in_array($name, ['sgd', 'nesterov', 'adagrad'], true) ? 0.01 : ($name === 'nadam' ? 0.002 : 0.001));
             $optimizer = match ($name) {
                 'sgd' => new SGD($rate, $options['momentum'] ?? $config[1] ?? 0.0,
                     $options['weight_decay'] ?? $config[2] ?? 0.0, $options['gradient_clip'] ?? $config[3] ?? 0.0),
+                'nesterov' => new Nesterov($rate, $options['momentum'] ?? $config[1] ?? 0.9,
+                    $options['weight_decay'] ?? $config[2] ?? 0.0, $options['gradient_clip'] ?? $config[3] ?? 0.0),
                 'adam' => new Adam($rate, clipValue: $options['gradient_clip'] ?? $config[4] ?? 0.0),
+                'nadam' => new Nadam($rate, $config[1] ?? 0.9, $config[2] ?? 0.999,
+                    $config[3] ?? 1e-8, $options['gradient_clip'] ?? $config[4] ?? 0.0, $config[5] ?? 0.004),
+                'radam' => new RAdam($rate, $config[1] ?? 0.9, $config[2] ?? 0.999,
+                    $config[3] ?? 1e-8, $options['gradient_clip'] ?? $config[4] ?? 0.0),
                 'adamw' => new AdamW($rate, weightDecay: $options['weight_decay'] ?? $config[4] ?? 0.01,
                     clipValue: $options['gradient_clip'] ?? $config[5] ?? 0.0),
                 'rmsprop' => new RMSProp($rate),
+                'adagrad' => new Adagrad($rate, $config[1] ?? 1e-10),
             };
         }
 
         $this->optimizer = $optimizer;
+        $this->scheduler = $scheduler;
         $this->lossFunction = $loss;
         $this->batchSize = $batchSize;
         $this->seed = $seed;
+    }
+
+    public function getLearningRate(): float {
+        return $this->optimizer->getConfig()[0];
     }
 
     public function predict(array $input): array {
@@ -146,7 +177,7 @@ class NeuralNetwork {
 
     /**
      * @param array{inputs: array, targets: array}|null $validationData
-     * @return list<array{epoch: int, loss: float, validation_loss: ?float}>
+     * @return list<array{epoch: int, loss: float, validation_loss: ?float, learning_rate?: float, next_learning_rate?: float}>
      */
     public function train(
         array $inputs,
@@ -159,6 +190,9 @@ class NeuralNetwork {
         if ($epochs < 1 || $patience < 0) {
             throw new InvalidArgumentException('Epochs must be positive and patience must be non-negative.');
         }
+        if ($this->scheduler !== null && $validationData === null) {
+            throw new InvalidArgumentException('A plateau scheduler requires validation data.');
+        }
         $this->validateDataset($inputs, $targets);
         if ($validationData !== null) {
             if (!is_array($validationData['inputs'] ?? null) || !is_array($validationData['targets'] ?? null)) {
@@ -169,7 +203,7 @@ class NeuralNetwork {
 
         $loader = new DataLoader($inputs, $targets, $this->batchSize, false);
         $history = [];
-        $best = null;
+        $best = $bestScheduler = null;
         $bestLoss = INF;
         $stale = 0;
         $useLogits = $this->lossFunction instanceof CrossEntropy;
@@ -212,16 +246,38 @@ class NeuralNetwork {
             $validationLoss = $validationData === null ? null : $this->evaluate(
                 $validationData['inputs'], $validationData['targets'], $useLogits
             );
-            $history[] = ['epoch' => ++$this->completedEpochs, 'loss' => $weightedLoss, 'validation_loss' => $validationLoss];
+            $entry = ['epoch' => ++$this->completedEpochs, 'loss' => $weightedLoss, 'validation_loss' => $validationLoss];
+            if ($this->scheduler !== null && $validationLoss !== null) {
+                $rate = $this->getLearningRate();
+                $nextRate = $this->scheduler->step($validationLoss, $rate);
+                if ($nextRate < $rate) {
+                    $config = $this->optimizer->getConfig();
+                    $config[0] = $nextRate;
+                    $optimizerClass = get_class($this->optimizer);
+                    $adjusted = new $optimizerClass(...$config);
+                    $adjusted->setState($this->optimizer->getState());
+                    $this->optimizer = $adjusted;
+                }
+                $entry['learning_rate'] = $rate;
+                $entry['next_learning_rate'] = $nextRate;
+            }
+            $history[] = $entry;
             if ($verbose) {
                 $message = "Epoch $this->completedEpochs: Loss = $weightedLoss";
-                echo $validationLoss === null ? "$message\n" : "$message, Validation loss = $validationLoss\n";
+                if ($validationLoss !== null) {
+                    $message .= ", Validation loss = $validationLoss";
+                }
+                if (isset($entry['learning_rate'])) {
+                    $message .= ", Learning rate = $rate, Next learning rate = $nextRate";
+                }
+                echo $message . PHP_EOL;
             }
             if ($patience > 0) {
                 $monitoredLoss = $validationLoss ?? $weightedLoss;
                 if ($monitoredLoss < $bestLoss) {
                     $bestLoss = $monitoredLoss;
                     $best = $this->snapshot();
+                    $bestScheduler = $this->scheduler === null ? null : clone $this->scheduler;
                     $stale = 0;
                 } elseif (++$stale >= $patience) {
                     break;
@@ -230,6 +286,7 @@ class NeuralNetwork {
         }
         if ($best !== null) {
             $this->restore($best);
+            $this->scheduler = $bestScheduler;
         }
         return $history;
     }
@@ -311,11 +368,11 @@ class NeuralNetwork {
 
     public function save(string $filepath): void {
         Checkpoint::save($filepath, $this->layers, $this->optimizer, $this->lossFunction, $this->batchSize,
-            $this->seed, $this->completedEpochs);
+            $this->seed, $this->completedEpochs, $this->scheduler);
     }
 
     public static function load(string $filepath): NeuralNetwork {
-        [$layers, $optimizer, $loss, $batchSize, $seed, $epoch] = Checkpoint::load($filepath);
+        [$layers, $optimizer, $loss, $batchSize, $seed, $epoch, $scheduler] = Checkpoint::load($filepath);
         $network = new self($layers);
         $network->validateOutputLayer($loss);
         $network->optimizer = $optimizer;
@@ -323,6 +380,7 @@ class NeuralNetwork {
         $network->batchSize = $batchSize;
         $network->seed = $seed;
         $network->completedEpochs = $epoch;
+        $network->scheduler = $scheduler;
 
         return $network;
     }

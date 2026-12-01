@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 use RuntimeException;
+use NeuralNetwork\Scheduler\ReduceLROnPlateau;
 
 final class NetworkTest extends TestCase {
     private function withCheckpoint(callable $test): void {
@@ -127,14 +128,19 @@ final class NetworkTest extends TestCase {
         yield 'SGD momentum' => [['optimizer' => 'sgd', 'learning_rate' => 0.05, 'momentum' => 0.8]];
         yield 'RMSProp cache' => [['optimizer' => 'rmsprop']];
         yield 'Adam moments' => [['optimizer' => 'adam']];
+        yield 'Nesterov buffers with SiLU' => [['optimizer' => 'nesterov', 'momentum' => 0.8], 'silu'];
+        yield 'Adagrad accumulators with PReLU' => [['optimizer' => 'adagrad', 'learning_rate' => 0.1], 'prelu'];
+        yield 'Adam moments with Softplus' => [['optimizer' => 'adam'], 'softplus'];
+        yield 'Nadam momentum schedule with Mish' => [['optimizer' => 'nadam'], 'mish'];
+        yield 'RAdam moments with Softsign' => [['optimizer' => 'radam'], 'softsign'];
     }
 
     #[DataProvider('optimizers')]
-    public function testCheckpointPreservesOptimizerState(array $options): void {
+    public function testCheckpointPreservesOptimizerState(array $options, string $activation = 'linear'): void {
         $random = new Randomizer(new Mt19937(7));
-        $network = new NeuralNetwork([new Flatten(), new Dense(1, 1, 'linear', random: $random)]);
+        $network = new NeuralNetwork([new Flatten(), new Dense(1, 1, $activation, random: $random)]);
         $network->configure($options + ['seed' => 1]);
-        $inputs = [[1], [2]];
+        $inputs = [[-1], [2]];
         $targets = [[3], [5]];
         $network->train($inputs, $targets, 2);
 
@@ -144,6 +150,33 @@ final class NetworkTest extends TestCase {
             self::assertSame($network->train($inputs, $targets, 2), $reloaded->train($inputs, $targets, 2));
             self::assertSame($network->predict($inputs), $reloaded->predict($inputs));
         });
+    }
+
+    public function testPlateauSchedulerResumesPendingReductionFromCheckpoint(): void {
+        $network = new NeuralNetwork([new Dense(1, 1, 'linear')]);
+        $network->configure(['optimizer' => 'adam', 'learning_rate' => 0.1, 'seed' => 1,
+            'scheduler' => new ReduceLROnPlateau(factor: 0.5, patience: 1)]);
+        $validation = ['inputs' => [[0]], 'targets' => [[-1]]];
+        $first = $network->train([[0]], [[1]], 2, validationData: $validation);
+        self::assertSame(0.1, $first[1]['next_learning_rate']);
+
+        $this->withCheckpoint(function (string $path) use ($network, $validation): void {
+            $network->save($path);
+            $reloaded = NeuralNetwork::load($path);
+            $next = $network->train([[0]], [[1]], 2, validationData: $validation);
+            self::assertSame($next, $reloaded->train([[0]], [[1]], 2, validationData: $validation));
+            self::assertSame(0.1, $next[0]['learning_rate']);
+            self::assertSame(0.05, $next[0]['next_learning_rate']);
+            self::assertSame(0.05, $next[1]['learning_rate']);
+            self::assertSame($network->predict([0]), $reloaded->predict([0]));
+        });
+    }
+
+    public function testPlateauSchedulerRequiresValidationData(): void {
+        $network = new NeuralNetwork([new Dense(1, 1, 'linear')]);
+        $network->configure(['scheduler' => new ReduceLROnPlateau()]);
+        $this->expectException(InvalidArgumentException::class);
+        $network->train([[0]], [[1]], 1);
     }
 
     public static function badDatasets(): iterable {

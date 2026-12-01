@@ -11,9 +11,14 @@ use NeuralNetwork\Activation\HardSwish;
 use NeuralNetwork\Activation\HardTanh;
 use NeuralNetwork\Activation\LeakyRelu;
 use NeuralNetwork\Activation\Linear;
+use NeuralNetwork\Activation\Mish;
+use NeuralNetwork\Activation\PReLU;
 use NeuralNetwork\Activation\Relu;
 use NeuralNetwork\Activation\Sigmoid;
+use NeuralNetwork\Activation\SiLU;
 use NeuralNetwork\Activation\Softmax;
+use NeuralNetwork\Activation\Softplus;
+use NeuralNetwork\Activation\Softsign;
 use NeuralNetwork\Activation\Tanh;
 use NeuralNetwork\Helper\Initializer;
 use NeuralNetwork\Helper\Matrix;
@@ -37,6 +42,7 @@ class Dense implements LayerInterface {
     // Gradients
     private array $dW = [];
     private array $db = [];
+    private array $slopeGradients = [];
 
     public function __construct(int $inputSize, int $outputSize, $activation = null, string $init = 'xavier', ?\Random\Randomizer $random = null) {
         if (min($inputSize, $outputSize) < 1 || !in_array($init, ['xavier', 'he'], true)) {
@@ -48,9 +54,15 @@ class Dense implements LayerInterface {
         if (is_string($activation)) {
             $map = [
                 'relu' => Relu::class,
+                'prelu' => PReLU::class,
+                'softplus' => Softplus::class,
+                'mish' => Mish::class,
+                'softsign' => Softsign::class,
                 'elu' => ELU::class,
                 'leaky-relu' => LeakyRelu::class,
                 'sigmoid' => Sigmoid::class,
+                'silu' => SiLU::class,
+                'swish' => SiLU::class,
                 'tanh' => Tanh::class,
                 'softmax' => Softmax::class,
                 'linear' => Linear::class,
@@ -65,10 +77,16 @@ class Dense implements LayerInterface {
             }
             $this->activation = new $class();
         } else {
-            $this->activation = $activation ?? new Sigmoid();
+            $this->activation = $activation instanceof PReLU ? clone $activation : ($activation ?? new Sigmoid());
         }
 
         $this->initParams($init, $random);
+    }
+
+    public function __clone() {
+        if ($this->activation instanceof PReLU) {
+            $this->activation = clone $this->activation;
+        }
     }
 
     private function initParams(string $method, ?\Random\Randomizer $random): void {
@@ -123,6 +141,9 @@ class Dense implements LayerInterface {
         // outputGradient: (batch_size x output_size)
         $outputGradientT = Matrix::transpose($outputGradient); // (output_size x batch_size)
 
+        if ($this->activation instanceof PReLU) {
+            $this->slopeGradients = $this->activation->slopeGradients($this->output, $outputGradientT);
+        }
         $dZ = $this->activation instanceof Softmax
             ? $this->activation->backward($this->activatedOutput, $outputGradientT)
             : Matrix::hadamard($outputGradientT, $this->activation->derivative($this->output));
@@ -147,6 +168,14 @@ class Dense implements LayerInterface {
     }
 
     public function updateParams(OptimizerInterface $optimizer, int $layerIndex): void {
+        if ($this->activation instanceof PReLU) {
+            // Treat slopes like biases so weight decay does not apply to them.
+            $parameters = [...$this->biases, ...$this->activation->getSlopes($this->outputSize)];
+            $optimizer->update($layerIndex, $this->weights, $parameters, $this->dW, [...$this->db, ...$this->slopeGradients]);
+            $this->biases = array_slice($parameters, 0, $this->outputSize);
+            $this->activation->setSlopes(array_slice($parameters, $this->outputSize));
+            return;
+        }
         $optimizer->update($layerIndex, $this->weights, $this->biases, $this->dW, $this->db);
     }
 
@@ -158,6 +187,7 @@ class Dense implements LayerInterface {
             'activation_options' => method_exists($this->activation, 'getConfig') ? $this->activation->getConfig() : [],
             'input_size' => $this->inputSize,
             'output_size' => $this->outputSize,
+            ...($this->activation instanceof PReLU ? ['activation_slopes' => $this->activation->getSlopes($this->outputSize)] : []),
         ];
     }
 
@@ -173,6 +203,9 @@ class Dense implements LayerInterface {
         if (!isset($this->activation) || get_class($this->activation) !== $activationClass
             || (method_exists($this->activation, 'getConfig') && $this->activation->getConfig() !== $options)) {
             $this->activation = new $activationClass(...$options);
+        }
+        if ($this->activation instanceof PReLU) {
+            $this->activation->setSlopes($params['activation_slopes'] ?? []);
         }
     }
 

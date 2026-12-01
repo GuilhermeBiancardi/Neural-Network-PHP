@@ -6,6 +6,7 @@ require_once __DIR__ . '/../NeuralNetwork.class.php';
 use NeuralNetwork\Helper\Metrics;
 use NeuralNetwork\Layer\Dense;
 use NeuralNetwork\Layer\Flatten;
+use NeuralNetwork\Scheduler\ReduceLROnPlateau;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 
@@ -126,9 +127,9 @@ function fashionImagePreview(array $image, int $expected, array $probabilities):
     ];
 }
 
-function trainFashionModel(NeuralNetwork $model, array $inputs, array $targets, int $epochs, ?int $previewEvery): void {
+function trainFashionModel(NeuralNetwork $model, array $inputs, array $targets, int $epochs, ?int $previewEvery, ?array $validation): void {
     if ($previewEvery === null) {
-        $model->train($inputs, $targets, $epochs, verbose: true);
+        $model->train($inputs, $targets, $epochs, verbose: true, validationData: $validation);
         return;
     }
 
@@ -136,7 +137,7 @@ function trainFashionModel(NeuralNetwork $model, array $inputs, array $targets, 
     $labels = array_map(Metrics::argmax(...), array_slice($targets, 0, count($sample)));
     for ($completed = 0; $completed < $epochs; $completed += $chunk) {
         $chunk = min($previewEvery, $epochs - $completed);
-        $model->train($inputs, $targets, $chunk, verbose: true);
+        $model->train($inputs, $targets, $chunk, verbose: true, validationData: $validation);
         $images = [];
         foreach ($model->predict($sample) as $index => $prediction) {
             $images[] = fashionImagePreview($sample[$index], $labels[$index], $prediction);
@@ -191,10 +192,10 @@ function reportTestResults(NeuralNetwork $model, string $directory, int $testLim
 }
 
 function runFashionMnist(): void {
-    $options = getopt('', ['data-dir:', 'train-limit:', 'test-limit:', 'epochs:', 'hidden:', 'preview', 'preview-every:', 'help'], $argumentIndex);
+    $options = getopt('', ['data-dir:', 'train-limit:', 'test-limit:', 'epochs:', 'hidden:', 'activation:', 'optimizer:', 'plateau', 'validation-limit:', 'preview', 'preview-every:', 'help'], $argumentIndex);
     if (isset($options['help'])) {
         echo "Uso: php examples/11_fashion_mnist.php [--data-dir=DIR] [--train-limit=1200]\n"
-            . "      [--test-limit=400] [--epochs=5] [--hidden=24] [--preview] [--preview-every=1]\n";
+            . "      [--test-limit=400] [--epochs=5] [--hidden=24] [--activation=relu|silu|prelu|mish|softsign] [--optimizer=adam|nadam|radam] [--plateau] [--validation-limit=200] [--preview]\n";
         return;
     }
     if ($argumentIndex !== $_SERVER['argc'] || array_filter($options, 'is_array') !== []) {
@@ -204,6 +205,20 @@ function runFashionMnist(): void {
     $testLimit = readIntegerOption($options, 'test-limit', 400, 10000);
     $epochs = readIntegerOption($options, 'epochs', 5, PHP_INT_MAX);
     $hidden = readIntegerOption($options, 'hidden', 24, PHP_INT_MAX);
+    $activation = strtolower($options['activation'] ?? 'relu');
+    if (!in_array($activation, ['relu', 'silu', 'prelu', 'mish', 'softsign'], true)) {
+        throw new InvalidArgumentException('Ativação inválida. Consulte --help.');
+    }
+    $optimizer = $options['optimizer'] ?? 'adam';
+    if (!in_array($optimizer, ['adam', 'nadam', 'radam'], true)) {
+        throw new InvalidArgumentException('Otimizador inválido. Consulte --help.');
+    }
+    $plateau = isset($options['plateau']);
+    $validationLimit = isset($options['validation-limit'])
+        ? readIntegerOption($options, 'validation-limit', 200, 59999) : ($plateau ? 200 : 0);
+    if ($trainLimit + $validationLimit > 60000) {
+        throw new InvalidArgumentException('Treino e validação juntos podem usar até 60.000 imagens.');
+    }
     $previewEvery = isset($options['preview']) || isset($options['preview-every'])
         ? readIntegerOption($options, 'preview-every', 1, PHP_INT_MAX) : null;
     $directory = $options['data-dir'] ?? __DIR__ . '/data/fashion-mnist';
@@ -213,28 +228,37 @@ function runFashionMnist(): void {
     prepareDataset($directory);
 
     $inputs = $targets = [];
-    foreach (readFashionSplit($directory, 'train', $trainLimit) as [$image, $label]) {
+    foreach (readFashionSplit($directory, 'train', $trainLimit + $validationLimit) as [$image, $label]) {
         $inputs[] = $image;
         $target = array_fill(0, count(FASHION_CLASSES), 0);
         $target[$label] = 1;
         $targets[] = $target;
     }
 
+    $validation = $validationLimit > 0 ? [
+        'inputs' => array_splice($inputs, $trainLimit),
+        'targets' => array_splice($targets, $trainLimit),
+    ] : null;
+
     $random = new Randomizer(new Mt19937(42));
     $model = new NeuralNetwork([
         new Flatten(),
-        new Dense(IMAGE_PIXELS, $hidden, 'relu', random: $random),
+        new Dense(IMAGE_PIXELS, $hidden, $activation, init: 'he', random: $random),
         new Dense($hidden, count(FASHION_CLASSES), 'softmax', random: $random),
     ]);
     $model->configure([
-        'optimizer' => 'adam', 'learning_rate' => 0.003, 'loss' => 'crossentropy',
+        'optimizer' => $optimizer,
+        'scheduler' => $plateau ? new ReduceLROnPlateau(patience: 1) : null, 'learning_rate' => 0.003, 'loss' => 'crossentropy',
         'batch_size' => BATCH_SIZE, 'seed' => 42,
     ]);
 
-    printf("Fashion MNIST | Treino: %d imagens | Teste: %d imagens | Dense: %d neurônios\n",
-        $trainLimit, $testLimit, $hidden);
+    printf("Fashion MNIST | Treino: %d imagens | Teste: %d imagens | Dense: %d neurônios (%s) | %s\n",
+        $trainLimit, $testLimit, $hidden, $activation, $optimizer);
+    if ($validationLimit > 0) {
+        printf("Validação: %d imagens | Taxa %s\n", $validationLimit, $plateau ? 'adaptativa' : 'fixa');
+    }
     $started = hrtime(true);
-    trainFashionModel($model, $inputs, $targets, $epochs, $previewEvery);
+    trainFashionModel($model, $inputs, $targets, $epochs, $previewEvery, $validation);
     printf("Tempo de treino: %.2f s\n", (hrtime(true) - $started) / 1e9);
 
     reportTestResults($model, $directory, $testLimit, $previewEvery !== null);

@@ -67,20 +67,21 @@ Com `patience > 0`, o treino restaura os parâmetros, o estado do otimizador e a
 
 | Opção | Comportamento |
 | --- | --- |
-| `optimizer` | `sgd`, `adam`, `adamw` ou `rmsprop`. Alterar opções do otimizador reinicia seu estado. |
+| `optimizer` | `sgd`, `nesterov`, `adam`, `adamw`, `rmsprop`, `adagrad`, `nadam` ou `radam`. Alterar opções do otimizador reinicia seu estado. |
 | `learning_rate` | Taxa positiva de aprendizado. |
-| `momentum` | Aceito pelo SGD. |
-| `weight_decay` | Aceito por SGD e AdamW. O AdamW aplica decaimento desacoplado aos pesos. |
-| `gradient_clip` | Clipping por valor em SGD, Adam e AdamW. Zero desativa. |
+| `momentum` | Aceito pelo SGD e Nesterov. Nesterov usa 0,9 por padrão e requer um valor entre 0 e 1, sem incluir os limites. |
+| `weight_decay` | Aceito por SGD, Nesterov e AdamW. O AdamW aplica decaimento desacoplado aos pesos. |
+| `gradient_clip` | Clipping por valor em SGD, Nesterov, Adam, AdamW, Nadam e RAdam. Zero desativa. |
 | `loss` | `mse` ou `crossentropy`. |
 | `batch_size` | Inteiro positivo, com padrão 32. |
 | `seed` | Inteiro para reprodução do treino ou `null` para usar a aleatoriedade padrão do PHP. |
+| `scheduler` | Instância de `ReduceLROnPlateau` ou `null`. Quando habilitado, exige `validationData` no treino. |
 
 O MSE calcula a média sobre amostras e saídas. Para regressão, use normalmente uma saída `linear`. A entropia cruzada categórica usa os logits da última camada Dense e aceita alvos one-hot ou distribuições que somem 1. A última Dense pode usar `softmax` para retornar probabilidades ou `linear` para retornar logits em `predict()`. Em código que usa `CrossEntropy` diretamente, passe `fromLogits: true` para entradas em logits.
 
 ## Camadas e ativações
 
-- `Dense($inputSize, $outputSize, $activation, $init = 'xavier', $random = null)` aceita uma ativação por nome ou um objeto que implemente `ActivationInterface`. As ativações disponíveis são sigmoid, relu, leaky-relu, elu, tanh, softmax, linear, gelu, hardsigmoid, hardswish e hardtanh.
+- `Dense($inputSize, $outputSize, $activation, $init = 'xavier', $random = null)` aceita uma ativação por nome ou um objeto que implemente `ActivationInterface`. As ativações disponíveis são sigmoid, relu, leaky-relu, elu, tanh, softmax, linear, gelu, hardsigmoid, hardswish, hardtanh, silu (também chamada swish), softplus, prelu, mish e softsign.
 - `Conv2D($inChannels, $outChannels, $kernelSize, $stride = 1, $padding = 0, $random = null)` aplica a convolução aos planos de entrada.
 - `Flatten` preserva a dimensão do lote e transforma cada amostra em um vetor.
 - `BatchNormalization($numFeatures, $momentum = 0.9)` opera em vetores e usa as estatísticas acumuladas na inferência.
@@ -149,6 +150,7 @@ O [exemplo 10](examples/10_next_token_embedding.php) divide um texto curto em pa
 ```bash
 php examples/10_next_token_embedding.php
 php examples/10_next_token_embedding.php 'o volume do'
+php examples/10_next_token_embedding.php --optimizer=adagrad 'o volume do'
 ```
 
 O vocabulário vem das frases do próprio exemplo e diferencia maiúsculas de minúsculas. A rede usa uma janela fixa e camadas densas. O corpus pequeno permite observar como os pares de treino e os embeddings funcionam. As probabilidades exibidas refletem o ajuste a esse corpus.
@@ -159,12 +161,14 @@ O [exemplo 11](examples/11_fashion_mnist.php) adapta o [tutorial de classificaç
 
 ```bash
 php examples/11_fashion_mnist.php
+php examples/11_fashion_mnist.php --activation=silu
+php examples/11_fashion_mnist.php --activation=prelu
 php examples/11_fashion_mnist.php --train-limit=5000 --test-limit=1000 --epochs=10 --hidden=64
 ```
 
 A primeira execução baixa cerca de 31 MB e guarda os quatro arquivos em `examples/data/fashion-mnist/`. As seguintes reaproveitam os arquivos verificados. Use `--data-dir=/caminho/para/fashion-mnist` para apontar para os arquivos oficiais já baixados. É necessário ter a extensão PHP `zlib`.
 
-Por padrão, o exemplo treina com as primeiras 1.200 imagens da divisão oficial de treino por cinco épocas e avalia nas primeiras 400 da divisão oficial de teste. A saída mostra a perda por época, o tempo de treino, a acurácia total, os acertos por classe e algumas previsões. Aumentar `--train-limit` e `--hidden` aumenta o custo do treino. As imagens de treino ficam em memória.
+Por padrão, o exemplo treina com as primeiras 1.200 imagens da divisão oficial de treino por cinco épocas e avalia nas primeiras 400 da divisão oficial de teste. A saída mostra a perda por época, o tempo de treino, a acurácia total, os acertos por classe e algumas previsões. O campo **Ativação** no painel equivale a `--activation`. ReLU, SiLU e PReLU usam a mesma inicialização e semente para facilitar a comparação. Aumentar `--train-limit` e `--hidden` aumenta o custo do treino. As imagens de treino ficam em memória.
 
 ### Painel local dos exemplos
 
@@ -191,3 +195,32 @@ php examples/12_reinforcement_gridworld.php --episodes=600 --seed=7
 No painel, o exemplo mostra as curvas de recompensa e passos, a comparação das duas políticas e a reprodução do percurso a partir da entrada. A avaliação usa o mesmo mapa do treinamento.
 
 No painel, **Atualizar a cada** controla a frequência das prévias. O labirinto mostra a política sem exploração a cada 10 episódios por padrão e atualiza as curvas de recompensa e passos. O Fashion MNIST mostra, por padrão, as previsões nas mesmas oito imagens de treino a cada época. As imagens e a acurácia do conjunto oficial de teste aparecem depois do treino.
+
+O [exemplo 04](examples/04_optimizers_comparison.php) inclui Adagrad, que acumula os quadrados dos gradientes para ajustar a taxa de aprendizado de cada parâmetro. O [exemplo 06](examples/06_advanced_configuration.php) usa Softplus na saída para manter as estimativas positivas. A PReLU aprende uma inclinação para cada neurônio da camada Dense. As inclinações ficam no checkpoint e seguem o tratamento dos biases em relação ao decaimento de pesos.
+
+
+### Novas ativações, otimizadores e taxa adaptativa
+
+O exemplo 02 compara `tanh` e Softsign com a mesma inicialização. O exemplo 04 inclui Nadam e RAdam na comparação de otimizadores, e o exemplo 08 mostra a saída e a derivada de Mish e Softsign.
+
+```bash
+php examples/02_regression_sin.php --activation=softsign
+php examples/04_optimizers_comparison.php
+php examples/11_fashion_mnist.php --activation=mish --optimizer=radam --validation-limit=200
+php examples/11_fashion_mnist.php --activation=mish --optimizer=radam --validation-limit=200 --plateau
+```
+
+As duas últimas execuções usam as mesmas imagens para treino e validação. A última habilita a redução de taxa. O Fashion MNIST retira a amostra de validação da divisão oficial de treino, depois das imagens escolhidas para ajustar os pesos. A divisão oficial de teste permanece reservada para a avaliação final. No painel, é possível acompanhar as perdas e a taxa usada a cada época quando o agendador está ativo.
+
+Em um modelo próprio, configure o agendador e passe `validationData` em cada chamada a `train()`:
+
+```php
+use NeuralNetwork\Scheduler\ReduceLROnPlateau;
+
+$model->configure([
+    'optimizer' => 'nadam',
+    'scheduler' => new ReduceLROnPlateau(factor: 0.5, patience: 2, minLearningRate: 1e-6),
+]);
+```
+
+Neste exemplo, o agendador tolera duas épocas consecutivas sem melhora significativa da perda de validação e reduz a taxa pela metade na terceira. O histórico registra `learning_rate` usada na época e `next_learning_rate` para a próxima. A redução preserva o estado do otimizador. O checkpoint preserva a taxa atual, a melhor perda observada e o contador do agendador.

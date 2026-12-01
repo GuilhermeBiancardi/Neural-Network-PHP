@@ -3,10 +3,14 @@ declare(strict_types=1);
 
 namespace NeuralNetwork\Tests;
 
+use NeuralNetwork\Activation\Mish;
+use NeuralNetwork\Activation\SiLU;
+use NeuralNetwork\Activation\Softplus;
+use NeuralNetwork\Activation\Softsign;
 use NeuralNetwork\Helper\Matrix;
 use NeuralNetwork\Layer\{BatchNormalization, Conv2D, Dense};
 use NeuralNetwork\Loss\{CrossEntropy, MSE};
-use NeuralNetwork\Optimizer\{Adam, AdamW, SGD};
+use NeuralNetwork\Optimizer\{Adagrad, Adam, AdamW, Nadam, Nesterov, RAdam, SGD};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -101,6 +105,104 @@ final class NumericsTest extends TestCase {
         $up = $loss->calculate($layer->forward($plus, true), $targets);
         $down = $loss->calculate($layer->forward($minus, true), $targets);
         self::assertEqualsWithDelta(($up - $down) / 2e-5, $gradient[1][0], 1e-8);
+    }
+
+    public function testSiLUDerivativeAndExtremeInputs(): void {
+        $activation = new SiLU();
+        $values = [-3.0, -1.0, 0.0, 1.0, 3.0];
+        $derivatives = $activation->derivative([$values])[0];
+        foreach ($values as $i => $value) {
+            $higher = $activation->activate([[$value + 1e-5]])[0][0];
+            $lower = $activation->activate([[$value - 1e-5]])[0][0];
+            self::assertEqualsWithDelta(($higher - $lower) / 2e-5, $derivatives[$i], 1e-8);
+        }
+        self::assertEqualsWithDelta([0.0, PHP_FLOAT_MAX], $activation->activate([[-PHP_FLOAT_MAX, PHP_FLOAT_MAX]])[0], 0.0);
+        self::assertSame([0.0, 1.0], $activation->derivative([[-PHP_FLOAT_MAX, PHP_FLOAT_MAX]])[0]);
+    }
+
+    public function testSoftplusIsStableAndDerivativeMatchesFiniteDifference(): void {
+        $activation = new Softplus();
+        self::assertSame([[0.0, 1000.0]], $activation->activate([[-1000.0, 1000.0]]));
+        $values = [-2.0, 0.0, 2.0];
+        $derivatives = $activation->derivative([$values])[0];
+        foreach ($values as $index => $value) {
+            $higher = $activation->activate([[$value + 1e-5]])[0][0];
+            $lower = $activation->activate([[$value - 1e-5]])[0][0];
+            self::assertEqualsWithDelta(($higher - $lower) / 2e-5, $derivatives[$index], 1e-8);
+        }
+    }
+
+    public function testPReLULearnsOneSlopePerNeuronAndCloneKeepsItsState(): void {
+        $layer = new Dense(1, 2, 'prelu');
+        $params = $layer->getParams();
+        $params['weights'] = [[1.0], [-1.0]];
+        $layer->setParams($params);
+        $copy = clone $layer;
+        self::assertSame([[-0.5, 2.0], [1.0, -0.25]], $layer->forward([[-2.0], [1.0]], true));
+
+        $layer->backward([[1.0, 1.0], [1.0, 1.0]]);
+        $layer->updateParams(new SGD(0.1, weightDecay: 0.5), 0);
+        self::assertEqualsWithDelta([0.45, 0.35], $layer->getParams()['activation_slopes'], 1e-12);
+        self::assertSame([0.25, 0.25], $copy->getParams()['activation_slopes']);
+    }
+
+    public function testAdagradAccumulatesSquaredGradientsSeparately(): void {
+        $optimizer = new Adagrad(0.1);
+        $weights = [[1.0]];
+        $biases = [1.0];
+        $optimizer->update(0, $weights, $biases, [[3.0]], [-4.0]);
+        $optimizer->update(0, $weights, $biases, [[4.0]], [3.0]);
+        self::assertEqualsWithDelta(0.82, $weights[0][0], 1e-9);
+        self::assertEqualsWithDelta(1.04, $biases[0], 1e-9);
+        self::assertSame(['weights' => [[25.0]], 'biases' => [25.0]], $optimizer->getState()[0]);
+    }
+
+    public function testMishAndSoftsignGradients(): void {
+        foreach ([new Mish(), new Softsign()] as $activation) {
+            foreach ([-2.0, 0.0, 2.0] as $point) {
+                $higher = $activation->activate([[$point + 1e-6]])[0][0];
+                $lower = $activation->activate([[$point - 1e-6]])[0][0];
+                self::assertEqualsWithDelta(($higher - $lower) / 2e-6, $activation->derivative([[$point]])[0][0], 2e-6);
+            }
+            self::assertTrue(is_finite($activation->activate([[PHP_FLOAT_MAX]])[0][0]));
+            self::assertTrue(is_finite($activation->derivative([[-PHP_FLOAT_MAX]])[0][0]));
+        }
+    }
+
+    public function testNadamWithConstantMomentumSchedule(): void {
+        $optimizer = new Nadam(0.1, beta1: 0.5, beta2: 0.5, momentumDecay: 0.0);
+        $weights = [[1.0]];
+        $biases = [1.0];
+        $optimizer->update(0, $weights, $biases, [[2.0]], [-2.0]);
+        self::assertEqualsWithDelta(1.0 - 0.1 * (2.0 + 0.25 / 0.9375) / 2.0, $weights[0][0], 1e-8);
+        self::assertEqualsWithDelta(1.0 + 0.1 * (2.0 + 0.25 / 0.9375) / 2.0, $biases[0], 1e-8);
+        $optimizer->update(0, $weights, $biases, [[1.0]], [-1.0]);
+        self::assertSame(0.0625, $optimizer->getState()[0]['mu_product']);
+    }
+
+    public function testRAdamWarmupAndRectification(): void {
+        $optimizer = new RAdam(0.1);
+        $weights = [[1.0]];
+        $biases = [1.0];
+        for ($step = 1; $step <= 5; $step++) {
+            $optimizer->update(0, $weights, $biases, [[2.0]], [-2.0]);
+            self::assertEqualsWithDelta(1.0 - 0.2 * $step, $weights[0][0], 1e-10);
+        }
+        $optimizer->update(0, $weights, $biases, [[2.0]], [-2.0]);
+        self::assertEqualsWithDelta(-0.0025821128, $weights[0][0], 1e-8);
+        self::assertEqualsWithDelta(2.0025821128, $biases[0], 1e-8);
+    }
+
+    public function testNesterovUsesMomentumForWeightsAndBiases(): void {
+        $optimizer = new Nesterov(0.1, 0.5);
+        $weights = [[1.0]];
+        $biases = [1.0];
+        $optimizer->update(0, $weights, $biases, [[2.0]], [-1.0]);
+        self::assertEqualsWithDelta(0.7, $weights[0][0], 1e-12);
+        self::assertEqualsWithDelta(1.15, $biases[0], 1e-12);
+        $optimizer->update(0, $weights, $biases, [[1.0]], [0.5]);
+        self::assertEqualsWithDelta(0.5, $weights[0][0], 1e-12);
+        self::assertEqualsWithDelta(1.10, $biases[0], 1e-12);
     }
 
     public function testAdamBiasCorrectionAndIndependentLayerSteps(): void {

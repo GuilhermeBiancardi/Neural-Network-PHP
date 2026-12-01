@@ -58,7 +58,13 @@ if (!is_int($id) || !isset(EXAMPLES[$id]) || !is_array($options)) {
 
 $command = [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/' . EXAMPLES[$id]];
 $temporaryCsv = null;
-if ($id === 9) {
+if ($id === 2) {
+    $activation = $options['activation'] ?? 'tanh';
+    if (!in_array($activation, ['tanh', 'softsign'], true)) {
+        abortRequest(400, 'Ativação inválida.');
+    }
+    $command[] = "--activation=$activation";
+} elseif ($id === 9) {
     $ticker = $options['ticker'] ?? 'PETR4';
     $forecast = $options['forecast'] ?? false;
     $csv = $options['csv'] ?? '';
@@ -83,10 +89,14 @@ if ($id === 9) {
     }
 } elseif ($id === 10) {
     $prompt = $options['prompt'] ?? 'o gato dormiu';
+    $optimizer = $options['optimizer'] ?? 'adam';
+    if (!in_array($optimizer, ['adam', 'adagrad'], true)) {
+        abortRequest(400, 'Otimizador inválido.');
+    }
     if (!is_string($prompt) || strlen($prompt) > 300) {
         abortRequest(400, 'O contexto precisa ter no máximo 300 bytes.');
     }
-    $command[] = $prompt;
+    array_push($command, "--optimizer=$optimizer", '--', $prompt);
 } elseif ($id === 11) {
     foreach (['train-limit' => [1200, 5000], 'test-limit' => [400, 1000], 'epochs' => [5, 10], 'hidden' => [24, 64], 'preview-every' => [1, 10]] as $name => [$default, $max]) {
         $value = $options[$name] ?? $default;
@@ -95,7 +105,25 @@ if ($id === 9) {
         }
         $command[] = "--$name=$value";
     }
-    $command[] = '--preview';
+    $activation = $options['activation'] ?? 'relu';
+    if (!in_array($activation, ['relu', 'silu', 'prelu', 'mish', 'softsign'], true)) {
+        abortRequest(400, 'Ativação inválida.');
+    }
+    $optimizer = $options['optimizer'] ?? 'adam';
+    $schedule = $options['schedule'] ?? 'fixed';
+    $validationLimit = $options['validation-limit'] ?? 0;
+    if (!in_array($optimizer, ['adam', 'nadam', 'radam'], true)
+        || !in_array($schedule, ['fixed', 'plateau'], true)
+        || !is_int($validationLimit) || $validationLimit < 0 || $validationLimit > 1000) {
+        abortRequest(400, 'Otimizador, modo de taxa ou amostra de validação inválida.');
+    }
+    array_push($command, "--activation=$activation", "--optimizer=$optimizer", '--preview');
+    if ($schedule === 'plateau') {
+        $command[] = '--plateau';
+    }
+    if ($validationLimit > 0) {
+        $command[] = "--validation-limit=$validationLimit";
+    }
 } elseif ($id === 12) {
     $episodes = $options['episodes'] ?? 400;
     $seed = $options['seed'] ?? 42;

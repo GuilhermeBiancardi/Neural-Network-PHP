@@ -4,7 +4,7 @@ const catalog = [
   ['XOR', 'Classificação', 'Aprenda a separar as quatro combinações binárias com uma rede pequena.', 'Probabilidade prevista para cada entrada.', '01_basic_xor.php'],
   ['Regressão seno', 'Regressão', 'Compare a aproximação aprendida pela rede com a função seno.', 'Previsões, valores reais e perda do treinamento.', '02_regression_sin.php'],
   ['Classificação multiclasse', 'Classificação', 'Observe como a rede distribui probabilidades entre três classes.', 'Distribuição de probabilidades nas amostras do exemplo.', '03_multiclass_classification.php'],
-  ['Comparação de otimizadores', 'Treinamento', 'Execute SGD, Adam e RMSProp sobre o mesmo problema.', 'Perda por época e erro final de cada otimizador.', '04_optimizers_comparison.php'],
+  ['Comparação de otimizadores', 'Treinamento', 'Compare otimizadores usando a mesma inicialização, incluindo Nadam e RAdam.', 'Perda por época e erro final de cada otimizador.', '04_optimizers_comparison.php'],
   ['Salvar e carregar', 'Persistência', 'Treine o XOR, grave o checkpoint e execute a predição com o modelo recarregado.', 'Probabilidades após reabrir o checkpoint.', '05_save_load.php'],
   ['Normalização e Dropout', 'Treinamento', 'Veja o resultado de uma rede com BatchNormalization e Dropout em uma regressão.', 'Previsão comparada com o valor calculado pela função.', '06_advanced_configuration.php'],
   ['Regressão multivariada', 'Regressão', 'Use cinco variáveis de entrada para estimar um valor contínuo.', 'Valores previstos e reais nas amostras exibidas pelo script.', '07_multivariate_regression.php'],
@@ -16,7 +16,7 @@ const catalog = [
 ];
 
 const get = id => document.getElementById(id);
-const palette = ['#19785e', '#6557a6', '#b15b22'];
+const palette = ['#19785e', '#6557a6', '#b15b22', '#a63e66', '#375d98', '#796522', '#36727c', '#8b543d'];
 const digits = '[+-]?(?:\\d*\\.)?\\d+(?:[eE][+-]?\\d+)?';
 const format = (number, maximumFractionDigits = 4) => new Intl.NumberFormat('pt-BR', { maximumFractionDigits }).format(number);
 let selected = 1;
@@ -73,16 +73,24 @@ function selectExample(id) {
     button.setAttribute('aria-current', String(Number(button.dataset.example) === id));
   }
   get('settings').replaceChildren();
+  if (id === 2) field('Ativação', 'activation', {}, [['tanh', 'Tanh'], ['softsign', 'Softsign']]);
   if (id === 9) {
     field('Ticker', 'ticker', {type: 'text', value: 'PETR4', required: true, maxLength: 12, pattern: '[A-Za-z0-9]+'});
     field('Modo', 'mode', {}, [['test', 'Avaliar 5 pregões'], ['forecast', 'Prever próximo pregão']]);
     field('CSV opcional', 'csv', {type: 'file', accept: '.csv,text/csv'});
   }
-  if (id === 10) field('Contexto', 'prompt', {type: 'text', value: 'o gato dormiu', required: true, maxLength: 150});
+  if (id === 10) {
+    field('Contexto', 'prompt', {type: 'text', value: 'o gato dormiu', required: true, maxLength: 150});
+    field('Otimizador', 'optimizer', {}, [['adam', 'Adam'], ['adagrad', 'Adagrad']]);
+  }
   if (id === 11) {
     for (const [label, key, value, max] of [
       ['Treino', 'train-limit', 1200, 5000], ['Teste', 'test-limit', 400, 1000], ['Épocas', 'epochs', 5, 10], ['Neurônios', 'hidden', 24, 64], ['Atualizar a cada (épocas)', 'preview-every', 1, 10],
     ]) field(label, key, {type: 'number', required: true, min: 1, max, value});
+    field('Ativação', 'activation', {}, [['relu', 'ReLU'], ['silu', 'SiLU'], ['prelu', 'PReLU'], ['mish', 'Mish'], ['softsign', 'Softsign']]);
+    field('Otimizador', 'optimizer', {}, [['adam', 'Adam'], ['nadam', 'Nadam'], ['radam', 'RAdam']]);
+    field('Taxa de aprendizado', 'schedule', {}, [['fixed', 'Fixa'], ['plateau', 'Reduzir no platô']]);
+    field('Imagens de validação (0 = automático)', 'validation-limit', {type: 'number', required: true, min: 0, max: 1000, value: 0});
   }
   if (id === 12) {
     field('Episódios', 'episodes', {type: 'number', required: true, min: 1, max: 800, value: 400});
@@ -464,7 +472,12 @@ function renderResults(run) {
   }
 
   if (run.losses.size) {
-    chart(container, 'Perda de treinamento', Array.from(run.losses, ([name, values]) => ({name, values})), 'Época');
+    const lossSeries = Array.from(run.losses, ([name, values]) => ({name, values}));
+    if (run.validationLosses.length) lossSeries.push({name: 'Validação', values: run.validationLosses});
+    chart(container, 'Perda por época', lossSeries, 'Época');
+    if (run.learningRates.length) {
+      chart(container, 'Taxa de aprendizado usada', [{name: 'Taxa', values: run.learningRates}], 'Época');
+    }
     const values = [...run.losses.values()].at(-1);
     metric(run.state === 'success' ? 'Última perda' : 'Perda registrada', format(values.at(-1), 6));
   }
@@ -533,6 +546,10 @@ function processEvent(run, event) {
       if (loss && Number.isFinite(Number(loss[2]))) {
         if (!run.losses.has(run.series)) run.losses.set(run.series, []);
         run.losses.get(run.series).push(Number(loss[2]));
+        const validation = line.match(new RegExp(', Validation loss = (' + digits + ')'))?.[1];
+        const rate = line.match(new RegExp(', Learning rate = (' + digits + ')'))?.[1];
+        if (validation !== undefined) run.validationLosses.push(Number(validation));
+        if (rate !== undefined) run.learningRates.push(Number(rate));
       }
     }
   }
@@ -549,7 +566,7 @@ async function runExample(event) {
   if (running || !get('settings').reportValidity()) return;
   const id = selected;
   const controller = new AbortController();
-  const run = {id, controller, lines: [], images: [], losses: new Map(), series: 'Perda', seconds: 0,
+  const run = {id, controller, lines: [], images: [], losses: new Map(), validationLosses: [], learningRates: [], series: 'Perda', seconds: 0,
     state: 'running', label: 'Em execução'};
   const data = new FormData(get('settings'));
   const options = {};
@@ -557,6 +574,7 @@ async function runExample(event) {
   running = run;
   showRun();
   try {
+    if (id === 2) options.activation = data.get('activation');
     if (id === 9) {
       options.ticker = String(data.get('ticker')).toUpperCase();
       options.forecast = data.get('mode') === 'forecast';
@@ -564,8 +582,11 @@ async function runExample(event) {
       if (csv?.size > 512000) throw new Error('O CSV deve ter até 512 KB.');
       if (csv?.size) options.csv = await csv.text();
     }
-    if (id === 10) options.prompt = data.get('prompt');
-    if (id === 11 || id === 12) for (const [key, value] of data) options[key] = Number(value);
+    if (id === 10) {
+      options.prompt = data.get('prompt');
+      options.optimizer = data.get('optimizer');
+    }
+    if (id === 11 || id === 12) for (const [key, value] of data) options[key] = ['activation', 'optimizer', 'schedule'].includes(key) ? value : Number(value);
 
     const response = await fetch('executar', {
       method: 'POST', headers: {'Content-Type': 'application/json', 'X-Requested-With': 'ExamplesPanel'},
